@@ -1,0 +1,13 @@
+Django>=5.2,<5.3
+psycopg[binary]
+argon2-cffi
+pydantic
+pypdfium2
+pillow
+pyotp
+python-dotenv
+openai
+clamd
+boto3
+gunicorn
+whitenoise
