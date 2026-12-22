@@ -1,0 +1,59 @@
+﻿x-api: &api
+  build: .
+  environment: &env
+    SECRET_KEY: ${SECRET_KEY:?required}
+    PGPASSWORD: ${PGPASSWORD:?required}
+    LOCAL: '1'
+    PGHOST: db
+    PGPORT: 5432
+    PGSSLMODE: disable
+    CLAM_HOST: scanner
+    HOSTS: localhost,127.0.0.1,web
+  volumes:
+    - files:/app/.services
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD","pg_isready","-U","postgres"]
+      interval: 3s
+      retries: 30
+  scanner:
+    image: clamav/clamav:stable
+    volumes:
+      - signatures:/var/lib/clamav
+  init:
+    <<: *api
+    environment:
+      <<: *env
+      DEMO_FILE: /app/.services/accounts
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    command: ["sh","-c","python bootstrap.py && python demo.py"]
+    depends_on:
+      db:
+        condition: service_healthy
+  media:
+    <<: *api
+    command: ["gunicorn","--bind=0.0.0.0:9010","media_server:application"]
+    ports: ["127.0.0.1:9010:9010"]
+  web:
+    <<: *api
+    environment:
+      <<: *env
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      scanner:
+        condition: service_started
+      media:
+        condition: service_started
+    ports: ["127.0.0.1:8000:8000"]
+volumes:
+  database:
+  signatures:
+  files:

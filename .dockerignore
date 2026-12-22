@@ -1,0 +1,13 @@
+﻿*
+!requirements.txt
+!core/**
+!ledger/**
+!manage.py
+!bootstrap.py
+!verify.py
+!demo.py
+!media_server.py
+!app.jsx
+!app.css
+!package*.json
+**/__pycache__

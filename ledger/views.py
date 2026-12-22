@@ -1,4 +1,4 @@
-﻿import hashlib, secrets, json, time, uuid
+import hashlib, secrets, json, time, uuid
 from datetime import timedelta
 from django.conf import settings
 from django.db import connection,transaction
@@ -9,7 +9,8 @@ from django.contrib.auth.hashers import check_password,make_password
 import pyotp
 from .models import Account,Session,Invoice,Event
 from .finance import Bill,approve,validate
-from . import documents
+from . import documents,operations as ops
+from .models import Vendor
 
 dummy = make_password(secrets.token_urlsafe())
 
@@ -64,14 +65,17 @@ def api(request,action):
         data=request.POST if request.content_type=='multipart/form-data' else json.loads(request.body)
         if not isinstance(data,dict):
             raise ValueError
-        with transaction.atomic():
-            response=dispatch(request,action,data)
+        if action in ('copilot','bank','pay','match','upload') and limit('sensitive'+digest(request.COOKIES.get('access','')),12):
+            response=JsonResponse({'error':'Try again in a minute'},status=429)
+        else:
+            with transaction.atomic():
+                response=dispatch(request,action,data)
     except PermissionError:
         response=JsonResponse({'error':'Access denied or verification failed'},status=403)
-    except (ValueError,TypeError,Invoice.DoesNotExist):
+    except (ValueError,TypeError,Invoice.DoesNotExist,Vendor.DoesNotExist):
         response=JsonResponse({'error':'Check the document, required fields and invoice status'},status=400)
     except Exception as error:
-        print('Service failure',action,type(error).__name__)
+        print('Service failure',action,type(error).__name__,getattr(error,'code',None),flush=True)
         response=JsonResponse({'error':'Service unavailable. Ask your administrator to check configuration.'},status=503)
     audit(request.actor,action,request.target,response.status_code)
     if request.tool:
@@ -110,8 +114,15 @@ def dispatch(r,action,d):
         out.delete_cookie('access')
         out.delete_cookie('refresh')
         return out
+
+    if action=='bank':
+        r.target=str(d.get('supplier',''))[:80]
+        return ops.bank(user,d)
+    if action=='pay':
+        return ops.pay(user,d)
     if action=='list':
         return JsonResponse(dict(user=user.name,company=user.company,role=user.role,
+            vendors=list(Vendor.objects.values('supplier','city','pending','destination','verified')),
             invoices=list(Invoice.objects.order_by('-created').values()),
             suppliers=list(Account.objects.filter(company=user.company,role='supplier').values_list('supplier',flat=True)) if user.role=='clerk' else []))
     if action=='audit':
@@ -132,26 +143,45 @@ def dispatch(r,action,d):
             raise ValueError
         row=Invoice(company=user.company,supplier=supplier,makers=[user.pk],data={'pages':len(pages)})
         r.target=str(row.id)
+        import imagehash,io
+        from PIL import Image
+        row.data['hash']=str(imagehash.phash(Image.open(io.BytesIO(pages[0]))))
         documents.store(row,pages)
         if hidden:
             row.status='Hold'
             row.issues=['Possible embedded instructions. Refer to finance.']
         row.save()
         return JsonResponse({'id':row.id})
+    if action=='copilot':
+        r.tool,args=documents.choose(str(d.get('message',''))[:500])
+        if r.tool=='filter_invoices':
+            return JsonResponse({'ids':[x.pk for x in ops.select_rows(args)]})
+        if r.tool=='prepare_batch':
+            return ops.propose(user,ops.select_rows(args),args.get('day',str(ops.localdate())))
+        if r.tool=='match_order':
+            action='match'
     r.target=str(uuid.UUID(str(d.get('id'))))
     row=Invoice.objects.select_for_update().get(pk=r.target)
     if action=='preview':
         return JsonResponse({'urls':documents.preview(row)})
     require(row.version==d.get('version'))
-    if action=='approve':
+    if action=='match':
+        require(user.role in ('clerk','approver') and row.status in ('Pending','Review') and 'bill' in row.data)
+        issues=ops.match(row,str(d.get('order','')))
+        row.issues=validate(Bill.model_validate(row.data['bill']),user.state)+ops.fraud(row)+issues
+        row.approvals=[]
+        row.status='Review' if row.issues else 'Pending'
+    elif action=='approve':
+        require(not ops.vendor_for(row,True).pending)
         approve(row,user)
     elif action in ('copilot','save'):
         require(user.role in ('clerk','supplier','approver','admin'))
         if action=='copilot':
-            r.tool=documents.choose(str(d.get('message',''))[:500])
+            warnings=ops.bank_warning(ops.vendor_for(row))
             if r.tool=='show_checks':
-                return JsonResponse({'answer':' · '.join(row.issues) or 'No recorded issues. Status is '+row.status})
+                return JsonResponse({'answer':' · '.join(row.issues+warnings) or 'No recorded issues. Status is '+row.status})
         require(user.role in ('clerk','supplier') and row.status not in ('Approved','Hold'))
+        row.data.pop('match',None)
         if action=='copilot':
             reading=documents.extract(row)
             if reading.suspicious:
@@ -160,12 +190,14 @@ def dispatch(r,action,d):
             else:
                 row.data.update(reading.model_dump())
                 row.status='Review'
-                row.issues=validate(reading.bill,user.state)
+                row.issues=validate(reading.bill,user.state)+ops.fraud(row)
         else:
             require('bill' in row.data)
             bill=Bill.model_validate(d.get('bill'))
             row.data['bill']=bill.model_dump()
-            row.issues=validate(bill,user.state)
+            row.data['due']=ops.date.fromisoformat(d['due']).isoformat() if d.get('due') else None
+            ops.vendor_for(row,True)
+            row.issues=validate(bill,user.state)+ops.fraud(row)
             row.status='Review' if row.issues else 'Pending'
         row.approvals=[]
         row.makers=list(set(row.makers+[user.pk]))

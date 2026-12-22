@@ -41,3 +41,17 @@ class Event(m.Model):
 class Counter(m.Model):
     key = m.TextField(primary_key=True)
     hits = m.IntegerField(default=0)
+
+class Vendor(m.Model):
+    company = m.TextField()
+    supplier = m.TextField()
+    city = m.TextField()
+    destination = m.TextField(default='SIM-PRIMARY')
+    pending = m.TextField(blank=True)
+    verified = m.DateTimeField(null=True)
+    verifier = m.TextField()
+    last_step = m.BigIntegerField(default=0)
+    orders = m.JSONField(default=dict)
+
+    class Meta:
+        unique_together = [('company','supplier')]

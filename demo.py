@@ -1,4 +1,4 @@
-﻿import os,secrets,pyotp
+import os,secrets,pyotp
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv()
@@ -21,5 +21,16 @@ with transaction.atomic():
         otp=pyotp.random_base32() if role in ('admin','approver') else ''
         Account.objects.create(name=name,role=role,company=company,supplier=supplier,
             password=make_password(password),otp=otp,state='33')
-        with open('.env.demo','a',encoding='utf8') as file:
+        with open(os.getenv('DEMO_FILE','.env.demo'),'a',encoding='utf8') as file:
             file.write(f'{name} {password} {otp}\\n'.replace('\\n',chr(10)))
+
+from ledger.models import Vendor
+for user in Account.objects.filter(role='supplier'):
+    vendor,created=Vendor.objects.get_or_create(company=user.company,supplier=user.supplier,defaults={
+        'city':'Coimbatore','verifier':pyotp.random_base32(),
+        'orders':{'PO-101':[{'description':'Steel bar','price':'50000','ordered':'2','received':'2','receipt':'GR-101'}],
+                  'PO-102':[{'description':'SS bolt M8','price':'10','ordered':'100','received':'100','receipt':'GR-102'}]}})
+    if created:
+        with open(os.getenv('DEMO_FILE','.env.demo'),'a',encoding='utf8') as f:
+            print('callback-'+user.name,vendor.verifier,file=f)
+

@@ -1,0 +1,28 @@
+﻿name: PostgreSQL and browser security
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python start.py
+      - name: Test against disposable database
+        run: |
+          docker compose --env-file .env.compose run --rm --no-deps init python verify.py
+          curl --fail --retry 15 --retry-connrefused http://localhost:8000/
+      - name: Passive ZAP baseline
+        run: |
+          mkdir reports
+          chmod 777 reports
+          docker run --rm --network host -v "$PWD/reports:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://localhost:8000 -I -J scan.json
+          python -c "import json; sites=json.load(open('reports/scan.json'))['site']; assert sites and not any(int(a['riskcode'])>=3 for s in sites for a in s['alerts'])"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: passive-report
+          path: reports/scan.json
+      - if: always()
+        run: docker compose --env-file .env.compose down -v

@@ -1,4 +1,4 @@
-﻿import React,{useState,useEffect} from 'react'
+import React,{useState,useEffect} from 'react'
 import {createRoot} from 'react-dom/client'
 import './app.css'
 
@@ -16,11 +16,13 @@ async function api(action,data={},retry=true){
   return body
 }
 
-function Review({row,role,run,reload}){
+function Review({row,role,run,reload,handle}){
   const [urls,setUrls]=useState([])
   const [bill,setBill]=useState(row.data.bill)
   const [answer,setAnswer]=useState('')
   const editable=['supplier','clerk'].includes(role)&&!['Approved','Hold'].includes(row.status)
+  const [order,setOrder]=useState(row.data.match?.order||'PO-101')
+  const [due,setDue]=useState(row.data.due||'')
   const ref={id:row.id,version:row.version}
   const preview=()=>run(async()=>setUrls((await api('preview',ref)).urls))
   useEffect(()=>{preview()},[])
@@ -40,21 +42,32 @@ function Review({row,role,run,reload}){
       {urls.map((src,i)=><img key={src} src={src} alt={'Invoice page '+(i+1)}/>)}</div>
       <div><h3>Finance copilot</h3>
       <form onSubmit={e=>{e.preventDefault();const message=e.target.message.value
-        run(async()=>{const reply=await api('copilot',{...ref,message});setAnswer(reply.answer);await reload()})}}>
+        run(async()=>{const reply=await api('copilot',{...ref,message,order});setAnswer(reply.answer);handle(reply);await reload()})}}>
         <input name="message" required placeholder="Read this invoice" aria-label="Copilot request"/><button>Ask copilot</button>
       </form><p>{answer}</p>
       {row.issues.map(issue=><p className="alert" key={issue}>{issue}</p>)}
-      {bill&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await api('save',{...ref,bill});await reload()})}}>
-        <h3>Review fields</h3><p>Amber fields have less than 85% confidence.</p>
+      {bill&&<form onSubmit={e=>{e.preventDefault();run(async()=>{await api('save',{...ref,bill,due});await reload()})}}>
+        <h3>Review fields</h3>
+        <label>Due date<input type="date" value={due} disabled={!editable} onChange={e=>setDue(e.target.value)}/></label><p>Amber fields have less than 85% confidence.</p>
         <div className="fields">{Object.keys(bill).filter(k=>k!=='lines').map(k=>field(k))}</div>
         {bill.lines.map((line,i)=><fieldset key={i}><legend>Item {i+1}</legend><div className="fields">{Object.keys(line).map(k=>field(k,i))}</div></fieldset>)}
         {editable&&<button>Validate and submit</button>}</form>}
+        {['clerk','approver'].includes(role)&&bill&&['Review','Pending'].includes(row.status)&&<section>
+          <label>Purchase order<input value={order} onChange={e=>setOrder(e.target.value)}/></label>
+          <button onClick={()=>run(async()=>{await api('match',{...ref,order});await reload()})}>Match order</button>
+          {row.data.match&&<p>{row.data.match.order} · {row.data.match.issues.length?'Mismatch':'Matched'} within {row.data.match.percent}%</p>}
+        </section>}
         {role==='approver'&&row.status==='Pending'&&<button onClick={()=>run(async()=>{await api('approve',ref);await reload()})}>Approve invoice</button>}
       </div></div></section>
 }
 
 function App(){
   const [workspace,setWorkspace]=useState(null),[selected,select]=useState(null)
+  const [ids,setIds]=useState(null),[batch,setBatch]=useState(null)
+  function handle(reply){
+    if(reply.ids){setIds(reply.ids);select(null)}
+    if(reply.token){setBatch(reply);select(null)}
+  }
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[events,setEvents]=useState([])
   async function run(fn){
     setBusy(true);setError('')
@@ -81,12 +94,37 @@ function App(){
         {workspace.role==='clerk'&&<select name="supplier" aria-label="Supplier">{workspace.suppliers.map(s=><option key={s}>{s}</option>)}</select>}
         <input type="file" aria-label="Invoice" name="file" required accept=".pdf,.png,.jpg,.jpeg"/>
         <button disabled={busy}>Upload invoice</button></form><small>PDF, JPG or PNG · 5 MB maximum</small></section>}
+      <section><h3>Finance copilot</h3>
+        <form onSubmit={e=>{e.preventDefault();const message=e.target.message.value
+          run(async()=>handle(await api('copilot',{message})))}}>
+          <input name="message" aria-label="Workspace request" placeholder="Show unpaid invoices over ₹50,000 or prepare a payment batch for Friday" required/>
+          <button>Run request</button></form>
+        {ids&&<button onClick={()=>setIds(null)}>Clear filter ({ids.length})</button>}
+      </section>
+      {batch&&<section><h2>Simulated payment · {batch.day}</h2>
+        {batch.items.map(([id,,name,dest,total])=><p key={id}>{name} · {dest} · ₹{total} · {id}</p>)}
+        {workspace.role==='approver'?<form onSubmit={e=>{e.preventDefault();const otp=e.target.otp.value
+          run(async()=>{const result=await api('pay',{token:batch.token,otp})
+            const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([result.csv],{type:'text/csv'}))
+            a.download='simulation.csv';a.click();setBatch(null);await reload()})}}>
+          <label>New authenticator code (wait for the next code after login)<input name="otp" required/></label>
+          <button>Confirm simulated payment and export CSV</button></form>:<p>An approver must prepare and confirm this batch separately.</p>}
+        <button onClick={()=>setBatch(null)}>Cancel</button></section>}
       <section><button onClick={()=>run(reload)}>Refresh</button>
         {!workspace.invoices.length&&<p>No invoices yet.</p>}
-        {workspace.invoices.map(x=><button className="row" key={x.id} onClick={()=>select(x.id)}>
+        {workspace.invoices.filter(x=>!ids||ids.includes(x.id)).map(x=><button className="row" key={x.id} onClick={()=>select(x.id)}>
           <b>{x.supplier}</b><span>{x.data.bill?.number||x.id.slice(0,8)}</span>
           <span>{x.data.bill?'₹'+x.data.bill.total:'—'}</span><span>{x.status} · {x.approvals.length} approvals</span></button>)}</section>
-      {row&&<Review key={row.id+row.version} {...{row,role:workspace.role,run,reload}}/>}
+      {row&&<Review key={row.id+row.version} {...{row,role:workspace.role,run,reload,handle}}/>}
+      {workspace.vendors.map(v=><section key={v.supplier}><b>{v.supplier} · {v.destination}</b>
+        {v.pending&&<p className="alert">Payments blocked · {v.pending} · {v.verified?'Verified '+v.verified+' · 48-hour cooling period':'Awaiting independent callback'}</p>}
+        {workspace.role==='supplier'&&!v.pending&&<button onClick={()=>run(async()=>{
+          await api('bank',{operation:'request',supplier:v.supplier,destination:v.destination==='SIM-PRIMARY'?'SIM-RESERVE':'SIM-PRIMARY'});await reload()
+        })}>Request simulated destination change</button>}
+        {workspace.role==='admin'&&v.pending&&<form onSubmit={e=>{e.preventDefault();const otp=e.target.otp?.value
+          run(async()=>{await api('bank',{supplier:v.supplier,operation:v.verified?'release':'verify',otp});await reload()})}}>
+          {!v.verified&&<label>Code from pre-registered callback contact<input name="otp" required/></label>}
+          <button>{v.verified?'Release after 48 hours':'Verify contact'}</button></form>}</section>)}
       {workspace.role==='admin'&&<section><button onClick={()=>run(async()=>setEvents((await api('audit')).events))}>View audit history</button>
       {events.map(e=><p key={e.id}>{e.at} · {e.actor} · {e.action} · {e.target} · {e.result}</p>)}</section>}</>}
   </main>

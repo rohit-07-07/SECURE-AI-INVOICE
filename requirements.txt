@@ -6,8 +6,8 @@ pypdfium2
 pillow
 pyotp
 python-dotenv
-openai
 clamd
 boto3
 gunicorn
 whitenoise
+ImageHash

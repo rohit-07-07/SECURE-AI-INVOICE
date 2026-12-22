@@ -10,3 +10,5 @@ static/
 *.pyc
 .pgpw
 .services/
+passive-results*.json
+jbrofuzz/
