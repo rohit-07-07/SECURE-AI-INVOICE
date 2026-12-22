@@ -1,4 +1,4 @@
-﻿import uuid
+import uuid
 from django.db import models as m
 
 
@@ -55,6 +55,10 @@ class Vendor(m.Model):
     destination = m.TextField(default="SIM-PRIMARY")
     pending = m.TextField(blank=True)
     verified = m.DateTimeField(null=True)
+    contact = m.EmailField(blank=True)
+    challenge = m.CharField(max_length=64, blank=True)
+    attempts = m.PositiveSmallIntegerField(default=0)
+    sent_at = m.DateTimeField(null=True)
     verifier = m.TextField()
     last_step = m.BigIntegerField(default=0)
     orders = m.JSONField(default=dict)

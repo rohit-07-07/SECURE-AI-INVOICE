@@ -1,4 +1,4 @@
-﻿"""Use an isolated disposable local PostgreSQL database and synthetic accounts."""
+"""Use an isolated disposable local PostgreSQL database and synthetic accounts."""
 
 import os, sys, subprocess, secrets
 from pathlib import Path
@@ -10,7 +10,13 @@ load_dotenv(".env.local")
 name = "folio_test_" + secrets.token_hex(6)
 folder = Path(".services") / name
 folder.mkdir(parents=True)
-env = dict(os.environ, PGDATABASE=name, DEMO_FILE=str(folder / "accounts"), LOCAL="1")
+env = dict(
+    os.environ,
+    PGDATABASE=name,
+    DEMO_OUTBOX=str(folder / "mail"),
+    DEMO_FILE=str(folder / "accounts"),
+    LOCAL="1",
+)
 with psycopg.connect(
     user="postgres",
     host="127.0.0.1",

@@ -16,9 +16,8 @@ dummy = make_password(secrets.token_urlsafe())
 
 
 def index(request):
-    get_token(request)
-    return HttpResponse("""<!doctype html><html lang="en"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1">
+    return HttpResponse(f"""<!doctype html><html lang="en"><meta charset="utf-8">
+    <meta name="csrf" content="{get_token(request)}"><meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Folio | Invoice workspace</title><link rel="stylesheet" href="/app.css">
     <div id="root"></div><script defer src="/app.js"></script></html>""")
 
@@ -63,6 +62,7 @@ def issue(request, user, deadline):
     response = JsonResponse({"ok": True})
     tokens = {}
     rotate_token(request)
+    response["X-CSRFToken"] = get_token(request)
     for key, seconds in [("access", 600), ("refresh", 28800)]:
         token = secrets.token_urlsafe(40)
         tokens[key] = digest(token)
@@ -85,6 +85,7 @@ def require(condition):
         raise PermissionError
 
 
+@transaction.atomic
 def api(request, action):
     if action not in {
         "login",
@@ -126,7 +127,7 @@ def api(request, action):
         response = JsonResponse(
             {"error": "Access denied or verification failed"}, status=403
         )
-    except (ValueError, TypeError, Invoice.DoesNotExist, Vendor.DoesNotExist):
+    except (ValueError, TypeError, KeyError, Invoice.DoesNotExist, Vendor.DoesNotExist):
         response = JsonResponse(
             {"error": "Check the document, required fields and invoice status"},
             status=400,
@@ -207,7 +208,8 @@ def dispatch(r, action, d):
         r.target = str(d.get("supplier", ""))[:80]
         r.tool = (
             "bank_" + d["operation"]
-            if d.get("operation") in ("request", "verify", "release")
+            if d.get("operation")
+            in ("request", "verify", "release", "cancel", "resend")
             else "bank_denied"
         )
         return ops.bank(user, d)
@@ -268,10 +270,9 @@ def dispatch(r, action, d):
             data={"pages": len(pages)},
         )
         r.target = str(row.id)
-        import imagehash, io
-        from PIL import Image
+        from .imaging import fingerprint
 
-        row.data["hash"] = str(imagehash.phash(Image.open(io.BytesIO(pages[0]))))
+        row.data["hash"] = fingerprint(pages[0])
         documents.store(row, pages)
         if hidden:
             row.status = "Hold"
@@ -300,6 +301,7 @@ def dispatch(r, action, d):
             and "bill" in row.data
         )
         issues = ops.match(row, str(d.get("order", "")))
+        row.makers = list(set(row.makers + [user.pk]))
         row.issues = (
             validate(Bill.model_validate(row.data["bill"]), user.state)
             + ops.fraud(row)
@@ -318,7 +320,9 @@ def dispatch(r, action, d):
             if r.tool == "show_checks":
                 return JsonResponse(
                     {
-                        "answer": " · ".join(row.issues + warnings)
+                        "answer": " · ".join(
+                            row.issues + row.data.get("advisories", []) + warnings
+                        )
                         or "No recorded issues. Status is " + row.status
                     }
                 )
@@ -328,7 +332,8 @@ def dispatch(r, action, d):
         )
         order = row.data.get("match", {}).get("order")
         if action == "copilot":
-            row.data.pop("match", None)
+            if order:
+                row.data["match"]["issues"] = ["Repeat matching after extraction"]
             reading = documents.extract(row)
             if (
                 reading.suspicious
@@ -350,6 +355,8 @@ def dispatch(r, action, d):
                 row.data.update(reading.model_dump())
                 row.status = "Review"
                 row.issues = validate(reading.bill, user.state) + ops.fraud(row)
+                if order:
+                    row.issues += ops.match(row, order)
         else:
             require("bill" in row.data)
             bill = Bill.model_validate(d.get("bill"))

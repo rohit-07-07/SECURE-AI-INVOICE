@@ -2,17 +2,19 @@ import React, { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import "./app.css";
 
+const csrf = document.querySelector('meta[name="csrf"]');
 async function api(action, data = {}, retry = true) {
   const form = data instanceof FormData;
   const res = await fetch("/api/" + action, {
     method: "POST",
     headers: {
-      "X-CSRFToken":
-        document.cookie.match(/(?:^|; )csrftoken=([^;]+)/)?.[1] || "",
+      "X-CSRFToken": csrf.content,
       ...(form ? {} : { "Content-Type": "application/json" }),
     },
     body: form ? data : JSON.stringify(data),
   });
+  if (res.headers.has("X-CSRFToken"))
+    csrf.content = res.headers.get("X-CSRFToken");
   if (res.status === 401 && retry && action !== "login") {
     await api("refresh", {}, false);
     return api(action, data, false);
@@ -99,6 +101,9 @@ function Review({ row, role, run, reload, handle }) {
               {row.data.payment.destination}
             </p>
           )}
+          {row.data.advisories?.map((note) => (
+            <p key={note}>{note}</p>
+          ))}
           {row.issues.map((issue) => (
             <p className="alert" key={issue}>
               {issue}
@@ -516,10 +521,12 @@ function App() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     const otp = e.target.otp?.value;
+                    const challenge = e.target.challenge?.value;
                     run(async () => {
                       await api("bank", {
                         supplier: v.supplier,
                         operation: v.verified ? "release" : "verify",
+                        challenge,
                         otp,
                       });
                       await reload();
@@ -528,13 +535,36 @@ function App() {
                 >
                   {!v.verified && (
                     <label>
-                      Code from pre-registered callback contact
+                      Email code from independent contact
+                      <input name="challenge" autoComplete="off" required />
+                      Contact authenticator code
                       <input name="otp" required />
                     </label>
                   )}
                   <button>
                     {v.verified ? "Release after 48 hours" : "Verify contact"}
                   </button>
+                  {(!v.verified ? ["resend", "cancel"] : ["cancel"]).map(
+                    (operation) => (
+                      <button
+                        type="button"
+                        key={operation}
+                        onClick={() =>
+                          run(async () => {
+                            await api("bank", {
+                              supplier: v.supplier,
+                              operation,
+                            });
+                            await reload();
+                          })
+                        }
+                      >
+                        {operation === "cancel"
+                          ? "Reject change"
+                          : "Resend email code"}
+                      </button>
+                    ),
+                  )}
                 </form>
               )}
             </section>

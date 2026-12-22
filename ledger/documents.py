@@ -1,17 +1,24 @@
 import io, os, re, base64, json
 from urllib.request import Request, urlopen
-from PIL import Image
+from .imaging import decode, jpeg
 import clamd
 import pypdfium2 as pdf
 import boto3
 from botocore.config import Config
 from .finance import Reading
+from . import vault
 from django.conf import settings
 from django.core import signing
 
 
+def encrypted():
+    return bool(os.getenv("MEDIA_VOLUME"))
+
+
 def local():
-    return not settings.CSRF_COOKIE_SECURE and not os.getenv("BUCKET")
+    return (
+        not encrypted() and not settings.CSRF_COOKIE_SECURE and not os.getenv("BUCKET")
+    )
 
 
 def path(row, i):
@@ -36,19 +43,10 @@ def render(raw):
                         re.I,
                     )
                 )
-                pages.append(page.render(scale=1.6).to_pil().copy())
+                pages.append(page.render(scale=1.6).to_numpy()[:, :, :3].copy())
     else:
-        with Image.open(io.BytesIO(raw), formats=["JPEG", "PNG"]) as img:
-            if img.width * img.height > 16000000 or getattr(img, "n_frames", 1) != 1:
-                raise ValueError
-            img.verify()
-        pages = [Image.open(io.BytesIO(raw)).convert("RGB")]
-    result = []
-    for page in pages:
-        page.thumbnail((1900, 2300))
-        out = io.BytesIO()
-        page.convert("RGB").save(out, format="JPEG", quality=92)
-        result.append(out.getvalue())
+        pages = [decode(raw)]
+    result = [jpeg(page) for page in pages]
     return result, hidden
 
 
@@ -63,6 +61,10 @@ def scan(raw):
 
 
 def storage():
+    if os.getenv("S3_ENDPOINT") and not os.environ["S3_ENDPOINT"].startswith(
+        "https://"
+    ):
+        raise ValueError("HTTPS storage required")
     return boto3.client(
         "s3",
         endpoint_url=os.getenv("S3_ENDPOINT"),
@@ -72,6 +74,9 @@ def storage():
 
 def store(row, pages):
     for i, page in enumerate(pages):
+        if encrypted():
+            vault.write(f"{row.id}/{i}", page)
+            continue
         if local():
             path(row, i).parent.mkdir(parents=True, exist_ok=True)
             path(row, i).write_bytes(page)
@@ -80,12 +85,16 @@ def store(row, pages):
             Bucket=os.environ["BUCKET"],
             Key=f"{row.id}/{i}",
             Body=page,
+            ServerSideEncryption="AES256",
+            IfNoneMatch="*",
             ContentType="image/jpeg",
             CacheControl="private,no-store",
         )
 
 
 def preview(row):
+    if encrypted():
+        return [vault.link(f"{row.id}/{i}") for i in range(row.data["pages"])]
     if local():
         return [
             "http://127.0.0.1:9010/" + signing.dumps(f"{row.id}/{i}", salt="preview")
@@ -233,17 +242,17 @@ then for EACH item description,hsn,quantity,price,amount. No other scores."""
     ]
     for i in range(row.data["pages"]):
         raw = (
-            path(row, i).read_bytes()
-            if local()
-            else storage()
-            .get_object(Bucket=os.environ["BUCKET"], Key=f"{row.id}/{i}")["Body"]
-            .read()
+            vault.read(f"{row.id}/{i}")
+            if encrypted()
+            else (
+                path(row, i).read_bytes()
+                if local()
+                else storage()
+                .get_object(Bucket=os.environ["BUCKET"], Key=f"{row.id}/{i}")["Body"]
+                .read()
+            )
         )
-        image = Image.open(io.BytesIO(raw))
-        image.thumbnail((900, 1200))
-        buf = io.BytesIO()
-        image.save(buf, "JPEG", quality=82, optimize=True)
-        raw = buf.getvalue()
+        raw = jpeg(decode(raw), 900, 1200, 82)
         parts.append(
             {
                 "inlineData": {

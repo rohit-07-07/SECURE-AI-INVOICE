@@ -1,4 +1,4 @@
-﻿import json, os, time, re
+import json, os, time, re
 from decimal import Decimal as D
 from datetime import timedelta, date
 import pyotp
@@ -7,6 +7,7 @@ from django.utils.timezone import now, localdate
 from django.http import JsonResponse
 from .models import Vendor, Invoice, Account
 from .documents import generate
+from . import contact
 
 
 def require(condition):
@@ -46,8 +47,24 @@ def bank(user, d):
             and d["destination"] != v.destination
         )
         v.pending = d["destination"]
+        contact.deliver(v)
+    elif d["operation"] == "resend":
+        require(user.role == "admin" and v.pending and not v.verified)
+        contact.deliver(v)
+    elif d["operation"] == "cancel":
+        require(user.role == "admin" and v.pending)
+        v.pending, v.verified, v.challenge, v.sent_at = "", None, "", None
     elif d["operation"] == "verify":
         require(user.role == "admin" and v.pending and not v.verified)
+        if not contact.valid(v, d.get("challenge", "")):
+            v.attempts = min(5, v.attempts + 1)
+            v.save(update_fields=["attempts"])
+            return JsonResponse(
+                {
+                    "error": "Invalid or expired contact code. Request a new code if locked."
+                },
+                status=403,
+            )
         step = int(time.time() // 30)
         require(
             step > v.last_step
@@ -55,6 +72,8 @@ def bank(user, d):
         )
         v.last_step = step
         v.verified = now()
+        v.challenge = ""
+        v.sent_at = None
     else:
         require(
             d["operation"] == "release"
@@ -63,12 +82,23 @@ def bank(user, d):
             and now() >= v.verified + timedelta(hours=48)
         )
         v.destination, v.pending, v.verified = v.pending, "", None
-    v.save(update_fields=["destination", "pending", "verified", "last_step"])
+    v.save(
+        update_fields=[
+            "destination",
+            "pending",
+            "verified",
+            "last_step",
+            "challenge",
+            "sent_at",
+            "attempts",
+        ]
+    )
     return JsonResponse({"issues": bank_warning(v)})
 
 
 def fraud(row):
     evidence = []
+    row.data["advisories"] = []
     bill = row.data.get("bill")
     for prior in (
         Invoice.objects.filter(supplier=row.supplier)
@@ -93,7 +123,13 @@ def fraud(row):
             if bill["number"].strip().casefold() == other["number"].strip().casefold():
                 reasons.append("same number " + bill["number"])
             if D(bill["total"]) == D(other["total"]):
-                reasons.append("same total " + bill["total"])
+                note = "same total " + bill["total"]
+                if reasons:
+                    reasons.append(note)
+                else:
+                    row.data["advisories"].append(
+                        f"{str(prior.pk)[:8]}: {note}. Compare the supporting documents."
+                    )
             if prior.status in ("Approved", "Paid"):
                 for line in bill["lines"]:
                     for old in other["lines"]:
@@ -110,9 +146,21 @@ def fraud(row):
 
 def match(row, order):
     lines = row.data["bill"]["lines"]
+    if not order or len(order) > 80:
+        raise ValueError
+
+    def failed(reason):
+        row.data["match"] = {
+            "order": order,
+            "issues": [reason],
+            "mapping": [],
+            "percent": os.getenv("MATCH_PERCENT", "2"),
+        }
+        return [reason]
+
     expected = vendor_for(row).orders.get(order)
     if not expected or len(expected) != len(lines):
-        return ["Order missing or line count differs"]
+        return failed("Order missing or line count differs")
     names = [x["description"] for x in lines]
     products = [x["description"] for x in expected]
     if names == products:
@@ -136,7 +184,7 @@ def match(row, order):
         or any(type(x) != int for x in mapping)
         or sorted(mapping) != list(range(len(lines)))
     ):
-        return ["Products do not map uniquely to this order"]
+        return failed("Products do not map uniquely to this order")
     issues = []
     tolerance = D(os.getenv("MATCH_PERCENT", "2")) / 100
     require(0 <= tolerance <= D(".2"))
@@ -208,7 +256,7 @@ def propose(user, rows, day):
                 ]
             )
     require(items)
-    payload = dict(company=user.company, day=day, items=items)
+    payload = dict(company=user.company, actor=user.pk, day=day, items=items)
     return JsonResponse(dict(**payload, token=signing.dumps(payload, salt="batch")))
 
 
@@ -218,7 +266,11 @@ def pay(user, d):
         payload = signing.loads(d["token"], salt="batch", max_age=300)
     except signing.BadSignature:
         raise PermissionError
-    require(payload["company"] == user.company)
+    require(
+        payload["company"] == user.company
+        and payload["actor"] == user.pk
+        and date.fromisoformat(payload["day"]) >= localdate()
+    )
     step = int(time.time() // 30)
     require(pyotp.TOTP(user.otp).verify(str(d["otp"]), for_time=step * 30))
     require(

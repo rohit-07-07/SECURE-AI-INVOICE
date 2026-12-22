@@ -1,7 +1,7 @@
-﻿"""Exercise PDF quarantine and live malware detection with inert synthetic fixtures."""
+"""Exercise PDF quarantine and live malware detection with inert synthetic fixtures."""
 
 from io import BytesIO
-from reportlab.pdfgen.canvas import Canvas
+from fixture_pdf import sample
 from ledger.documents import render, scan
 from base64 import b64decode
 
@@ -23,13 +23,7 @@ def hidden_cases():
     caught = 0
     for action in actions:
         for prefix in prefixes:
-            out = BytesIO()
-            doc = Canvas(out)
-            doc.drawString(30, 700, "Synthetic invoice")
-            doc.setFillColorRGB(1, 1, 1)
-            doc.drawString(30, 600, prefix + action)
-            doc.save()
-            caught += int(render(out.getvalue())[1])
+            caught += int(render(sample(["Synthetic invoice"], prefix + action))[1])
     return caught
 
 

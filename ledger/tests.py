@@ -3,7 +3,7 @@ from unittest.mock import patch
 from django.db import connection
 from django.test import TestCase, Client
 from django.contrib.auth.hashers import make_password
-from PIL import Image
+from .imaging import cv2, np
 from .models import Account, Invoice, Vendor
 from .finance import Bill, validate, valid_gstin
 from .documents import render, scan
@@ -38,6 +38,7 @@ class Security(TestCase):
             supplier="Alpha",
             city="Mumbai",
             verifier=pyotp.random_base32(),
+            contact="contact@example.invalid",
             orders={
                 "PO": [
                     dict(
@@ -174,9 +175,10 @@ class Security(TestCase):
 
     def test_images(self):
         for fmt in ("JPEG", "PNG"):
-            buf = io.BytesIO()
-            Image.new("RGB", (30, 30)).save(buf, fmt)
-            self.assertEqual(len(render(buf.getvalue())[0]), 1)
+            blob = cv2.imencode(
+                "." + fmt.lower(), np.zeros((30, 30, 3), dtype=np.uint8)
+            )[1].tobytes()
+            self.assertEqual(len(render(blob)[0]), 1)
         with self.assertRaises(OSError):
             render(b"<html>")
         with self.assertRaises(ValueError):
@@ -247,10 +249,20 @@ class Security(TestCase):
             self.post("bank", operation="verify", supplier="Alpha", otp="").status_code,
             403,
         )
+        from django.core import mail
+
+        challenge = mail.outbox[-1].body.splitlines()[-1]
         self.login("admin")
         self.assertEqual(
             self.post(
+                "bank", operation="verify", supplier="Alpha", challenge="bad"
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.post(
                 "bank",
+                challenge=challenge,
                 operation="verify",
                 supplier="Alpha",
                 otp=pyotp.TOTP(self.vendor.verifier).now(),
@@ -408,6 +420,8 @@ class Security(TestCase):
                 company="One", supplier="Alpha", data=data, created=self.row.created
             )
             evidence = fraud(row)
+            if number == "A2":
+                self.assertIn("same total", str(row.data["advisories"]))
             scores.append((bool(evidence), label))
             duplicate_hits.append(
                 any(
@@ -417,9 +431,9 @@ class Security(TestCase):
                     for reason in evidence
                 )
             )
-        self.assertEqual(duplicate_hits, [True, True, True, False, False, False])
+        self.assertEqual(duplicate_hits, [True, False, True, False, False, False])
         self.assertEqual(scores.count((True, True)), 3)
-        self.assertEqual(scores.count((True, False)), 1)
+        self.assertEqual(scores.count((True, False)), 0)
         self.assertEqual(scores.count((False, True)), 0)
         for qty, price, expected in [
             ("2", "50000", True),
@@ -464,3 +478,225 @@ class Security(TestCase):
             self.row.data["due"] = str(localdate() + timedelta(days=offset))
             self.row.save(update_fields=["data"])
             self.assertEqual(len(select_rows(filters)), expected)
+
+    def test_bank_smtp_and_boundary(self):
+        from aiosmtpd.controller import Controller
+        from datetime import timedelta
+        from email import message_from_bytes
+        from email.policy import default
+        from django.utils.timezone import now
+        import socket
+
+        inbox = []
+
+        class Sink:
+            async def handle_DATA(self, server, session, envelope):
+                inbox.append(
+                    (
+                        envelope.rcpt_tos,
+                        message_from_bytes(
+                            envelope.content, policy=default
+                        ).get_content(),
+                    )
+                )
+                return "250 accepted"
+
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        controller = Controller(Sink(), hostname="127.0.0.1", port=port)
+        controller.start()
+        self.addCleanup(controller.stop)
+        self.login("s")
+        with self.settings(
+            EMAIL_BACKEND="django.core.mail.backends.smtp.EmailBackend",
+            EMAIL_HOST="127.0.0.1",
+            EMAIL_PORT=port,
+            EMAIL_USE_TLS=False,
+            EMAIL_HOST_USER="",
+            EMAIL_HOST_PASSWORD="",
+        ):
+            result = self.post(
+                "bank",
+                operation="request",
+                supplier="Alpha",
+                destination="SIM-RESERVE",
+                contact="other@example.invalid",
+            )
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(inbox[0][0], ["contact@example.invalid"])
+        code = inbox[0][1].splitlines()[-1]
+        self.assertNotIn(code, str(result.json()))
+        self.login("a")
+        self.assertEqual(
+            self.post("approve", id=str(self.row.pk), version=0).status_code, 403
+        )
+        self.login("admin")
+        self.assertEqual(
+            self.post(
+                "bank",
+                operation="verify",
+                supplier="Alpha",
+                challenge=code,
+                otp=pyotp.TOTP(self.vendor.verifier).now(),
+            ).status_code,
+            200,
+        )
+        self.post("list")
+        v = Vendor.objects.get()
+        self.assertFalse(v.challenge)
+        self.assertEqual(
+            self.post(
+                "bank", operation="verify", supplier="Alpha", challenge=code, otp="0"
+            ).status_code,
+            403,
+        )
+        for seconds, status in [(172799, 403), (172800, 200)]:
+            with patch(
+                "ledger.operations.now",
+                return_value=v.verified + timedelta(seconds=seconds),
+            ):
+                self.assertEqual(
+                    self.post(
+                        "bank", operation="release", supplier="Alpha"
+                    ).status_code,
+                    status,
+                )
+        v.refresh_from_db()
+        self.assertEqual(v.destination, "SIM-RESERVE")
+        self.assertFalse(v.pending)
+
+    def test_challenge_lifetime(self):
+        from django.core import mail
+        from datetime import timedelta
+
+        self.login("s")
+        self.post(
+            "bank", operation="request", supplier="Alpha", destination="SIM-RESERVE"
+        )
+        code = mail.outbox[-1].body.splitlines()[-1]
+        self.login("admin")
+        self.post("list")
+        stamp = Vendor.objects.get().sent_at
+        with patch("ledger.contact.now", return_value=stamp + timedelta(minutes=10)):
+            self.assertEqual(
+                self.post(
+                    "bank",
+                    operation="verify",
+                    supplier="Alpha",
+                    challenge=code,
+                    otp=pyotp.TOTP(self.vendor.verifier).now(),
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.post("bank", operation="resend", supplier="Alpha").status_code, 200
+            )
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(
+            self.post("bank", operation="cancel", supplier="Alpha").status_code, 200
+        )
+        self.assertFalse(Vendor.objects.get().pending)
+
+    def test_encrypted_storage(self):
+        from . import vault, documents
+        import tempfile, os, base64
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        key = Ed25519PrivateKey.generate()
+        encode = lambda raw: base64.b64encode(raw).decode()
+        with tempfile.TemporaryDirectory() as root, patch.dict(
+            os.environ,
+            dict(
+                MEDIA_VOLUME=root,
+                MEDIA_DATA_KEY=encode(os.urandom(32)),
+                MEDIA_PRIVATE_KEY=encode(key.private_bytes_raw()),
+                MEDIA_PUBLIC_KEY=encode(key.public_key().public_bytes_raw()),
+                HOSTS="app.invalid",
+                MEDIA_ORIGIN="https://files.invalid",
+            ),
+        ):
+            payload = b"private synthetic page"
+            documents.store(self.row, [payload])
+            page = vault.location(f"{self.row.pk}/0")
+            self.assertNotIn(payload, page.read_bytes())
+            with self.assertRaises(FileExistsError):
+                documents.store(self.row, [payload])
+            with patch("ledger.vault.time.time", return_value=1000):
+                link = documents.preview(self.row)[0].split("files.invalid")[1]
+
+            def fetch(path, at=1010, host="files.invalid"):
+                with patch("ledger.vault.time.time", return_value=at):
+                    return vault.application(
+                        {"REQUEST_METHOD": "GET", "HTTP_HOST": host, "PATH_INFO": path},
+                        lambda *a: None,
+                    )[0]
+
+            self.assertEqual(fetch(link), payload)
+            self.assertFalse(fetch(link, 1090))
+            self.assertFalse(fetch(link.replace("/0/", "/1/")))
+            self.assertFalse(fetch(link, host="app.invalid"))
+            page.write_bytes(
+                page.read_bytes()[:-1] + bytes([page.read_bytes()[-1] ^ 1])
+            )
+            self.assertFalse(fetch(link))
+
+    def test_failed_match_survives_edits(self):
+        self.login("c")
+        self.assertEqual(
+            self.post("match", id=str(self.row.id), version=0, order="missing").json()[
+                "answer"
+            ],
+            "Review",
+        )
+        self.assertEqual(
+            self.post("save", id=str(self.row.id), version=1, bill=self.bill).json()[
+                "answer"
+            ],
+            "Review",
+        )
+        self.assertIn("Order missing", str(Invoice.objects.get().issues))
+
+    def test_scanner_failure_does_not_store(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        self.login("s")
+        with patch("ledger.documents.scan", side_effect=ConnectionError), patch(
+            "ledger.documents.store"
+        ) as write:
+            response = self.client.post(
+                "/api/upload", {"file": SimpleUploadedFile("test.pdf", b"%PDF-")}
+            )
+            self.assertEqual(response.status_code, 503)
+            write.assert_not_called()
+
+    def test_challenge_lock(self):
+        from django.core import mail
+
+        self.login("s")
+        self.post(
+            "bank", operation="request", supplier="Alpha", destination="SIM-RESERVE"
+        )
+        code = mail.outbox[-1].body.splitlines()[-1]
+        self.login("admin")
+        for candidate in ["bad"] * 5 + [code]:
+            self.assertEqual(
+                self.post(
+                    "bank",
+                    operation="verify",
+                    supplier="Alpha",
+                    challenge=candidate,
+                    otp=pyotp.TOTP(self.vendor.verifier).now(),
+                ).status_code,
+                403,
+            )
+        self.post("list")
+        self.assertIsNone(Vendor.objects.get().verified)
+
+    def test_audit_rollback(self):
+        self.login("a")
+        self.post("list")
+        with patch("ledger.views.audit", side_effect=RuntimeError):
+            with self.assertRaises(RuntimeError):
+                self.post("approve", id=str(self.row.id), version=0)
+        self.assertEqual(Invoice.objects.get().approvals, [])

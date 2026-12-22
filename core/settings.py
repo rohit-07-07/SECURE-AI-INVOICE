@@ -31,6 +31,7 @@ MIDDLEWARE = [
 ]
 WHITENOISE_ROOT = ROOT / "static"
 CSRF_COOKIE_SECURE = env.get("LOCAL") != "1"
+CSRF_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SAMESITE = "Strict"
 SECURE_SSL_REDIRECT = CSRF_COOKIE_SECURE
 if env.get("TRUST_PROXY") == "1":
@@ -60,3 +61,33 @@ def headers(next_handler):
 
 
 WHITENOISE_ALLOW_ALL_ORIGINS = False
+
+EMAIL_BACKEND = env.get(
+    "EMAIL_BACKEND",
+    (
+        "django.core.mail.backends.filebased.EmailBackend"
+        if not CSRF_COOKIE_SECURE
+        else "django.core.mail.backends.smtp.EmailBackend"
+    ),
+)
+EMAIL_FILE_PATH = Path(env.get("DEMO_OUTBOX", ROOT / ".services" / "outbox"))
+EMAIL_HOST = env.get("SMTP_HOST", "localhost")
+EMAIL_PORT = int(env.get("SMTP_PORT", "587"))
+EMAIL_HOST_USER = env.get("SMTP_USER", "")
+EMAIL_HOST_PASSWORD = env.get("SMTP_PASSWORD", "")
+EMAIL_USE_TLS = CSRF_COOKIE_SECURE
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = env.get("SMTP_FROM", "folio@example.invalid")
+SECURE_HSTS_SECONDS = 31536000 if CSRF_COOKIE_SECURE else 0
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE
+MIDDLEWARE.append("django.middleware.clickjacking.XFrameOptionsMiddleware")
+if CSRF_COOKIE_SECURE and env.get("MEDIA_VOLUME"):
+    from ledger.vault import origin
+
+    origin()
+    if env.get("PGSSLMODE") != "verify-full":
+        raise RuntimeError("Production requires a verified PostgreSQL certificate")
+SECURE_HSTS_INCLUDE_SUBDOMAINS = (
+    CSRF_COOKIE_SECURE and env.get("HSTS_SUBDOMAINS") == "1"
+)
+SECURE_HSTS_PRELOAD = SECURE_HSTS_INCLUDE_SUBDOMAINS and env.get("HSTS_PRELOAD") == "1"

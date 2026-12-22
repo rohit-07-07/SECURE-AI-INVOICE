@@ -79,3 +79,6 @@ for user in Account.objects.filter(role="supplier"):
     if created:
         with open(os.getenv("DEMO_FILE", ".env.demo"), "a", encoding="utf8") as f:
             print("callback-" + user.name, vendor.verifier, file=f)
+    if not vendor.contact and os.getenv("LOCAL") == "1":
+        vendor.contact = f"{user.name}@contact.invalid"
+        vendor.save(update_fields=["contact"])

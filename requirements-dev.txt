@@ -1,5 +1,6 @@
-﻿-r requirements.txt
+-r requirements.txt
 playwright
-reportlab
+PyYAML
 black
 pip-audit
+aiosmtpd==1.4.6

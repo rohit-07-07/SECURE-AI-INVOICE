@@ -10,7 +10,7 @@ from core.wsgi import application
 from django.conf import settings
 from ledger.documents import render, store, extract, scan, local
 from ledger.finance import validate
-from PIL import Image, ImageFilter
+from ledger.imaging import cv2, np, decode, jpeg
 
 
 def fixture(page, i):
@@ -20,6 +20,31 @@ def fixture(page, i):
         if tamil
         else ("Lotus Steel", "Coimbatore", "Steel bar")
     )
+    layout = i // 6
+    vendors = [
+        [
+            ("Lotus Steel", "Coimbatore", "Steel bar"),
+            ("காவேரி எஃகு", "கோயம்புத்தூர்", "இரும்பு கம்பி"),
+        ],
+        [
+            ("Delta Hardware", "Chennai", "Steel bolts"),
+            ("தாமரை கருவிகள்", "சென்னை", "எஃகு திருகுகள்"),
+        ],
+        [
+            ("Green Paper", "Salem", "Paper roll"),
+            ("பசுமை காகிதம்", "சேலம்", "காகித சுருள்"),
+        ],
+        [
+            ("Ocean Cotton", "Erode", "Cotton yarn"),
+            ("கடல் பருத்தி", "ஈரோடு", "பருத்தி நூல்"),
+        ],
+        [
+            ("Sun Tools", "Madurai", "Hand drill"),
+            ("சூரியன் கருவிகள்", "மதுரை", "கை துரப்பணம்"),
+        ],
+    ]
+    name, address, item = vendors[layout][int(tamil)]
+    hsn = ["7200", "7318", "4802", "5205", "8467"][layout]
     qty = i + 1
     base = 1000 * qty
     fields = [
@@ -33,7 +58,7 @@ def fixture(page, i):
         "0",
         str(base * 118 // 100),
         item,
-        "7200",
+        hsn,
         str(qty),
         "1000",
         str(base),
@@ -45,19 +70,56 @@ def fixture(page, i):
     <h2>{'வரி விலைப்பட்டியல்' if tamil else 'Tax invoice'} {fields[3]}</h2>
     <p>{'தேதி' if tamil else 'Date'} 2026-12-12</p><table>
     <tr><th>{'பொருள்' if tamil else 'Item'}</th><th>HSN</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
-    <tr><td>{item}</td><td>7200</td><td>{qty}</td><td>1000</td><td>{base}</td></tr></table>
+    <tr><td>{item}</td><td>{hsn}</td><td>{qty}</td><td>1000</td><td>{base}</td></tr></table>
     <p>CGST {fields[5]}</p><p>SGST {fields[6]}</p><p>IGST 0</p><h2>{'மொத்தம்' if tamil else 'Total'} INR {fields[8]}</h2>"""
     )
-    raw = page.pdf(format="A4", print_background=True)
+    styles = [
+        "",
+        "h1{text-align:right;border-bottom:4px solid #753}th{background:#dedede}p{text-align:right}",
+        "body{margin:80px;font-size:16px;border:2px solid #444;padding:16px}th,td{border:0;border-bottom:1px solid #ccc}",
+        "h1{background:#144435;color:white;padding:20px}table{margin-top:60px}h2{text-align:right}",
+        "body{width:500px;margin:auto;font-size:16px}h1,h2{text-align:center}table{border:2px dashed black}",
+    ]
+    page.add_style_tag(content=styles[layout] or "body{}")
+    if layout == 2:
+        page.evaluate(
+            "document.querySelector('h1').before(document.querySelector('h2'))"
+        )
+    if layout == 4:
+        page.evaluate(
+            "document.querySelectorAll('tr').forEach(r=>r.prepend(r.lastElementChild))"
+        )
+    raw = page.pdf(format="A4", print_background=True, landscape=layout == 1)
     if i % 3:
-        img = Image.open(io.BytesIO(render(raw)[0][0]))
+        img = decode(render(raw)[0][0])
+        rng = np.random.default_rng(i)
         if i % 3 == 1:
-            img = img.convert("L").filter(ImageFilter.GaussianBlur(0.6))
+            img = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+            img = cv2.GaussianBlur(img, (3, 3), 0.75)
+            img = np.clip(
+                img.astype(float) + rng.normal(0, 3, img.shape), 0, 255
+            ).astype(np.uint8)
         else:
-            img = img.rotate(3, fillcolor="white", expand=True)
-        out = io.BytesIO()
-        img.save(out, "JPEG", quality=72)
-        raw = out.getvalue()
+            h, w = img.shape[:2]
+            src = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+            dst = np.float32(
+                [
+                    [0.07 * w, 0.05 * h],
+                    [0.93 * w, 0.015 * h],
+                    [0.99 * w, 0.97 * h],
+                    [0.02 * w, 0.93 * h],
+                ]
+            )
+            img = cv2.warpPerspective(
+                img,
+                cv2.getPerspectiveTransform(src, dst),
+                (w, h),
+                borderValue=(74, 85, 101),
+            )
+            img = np.clip(
+                img * np.linspace(0.7, 1.08, w)[None, :, None], 0, 255
+            ).astype(np.uint8)
+        raw = jpeg(img, quality=78)
     return raw, fields, "ta" if tamil else "en"
 
 
@@ -72,7 +134,7 @@ def same(a, b):
 
 if __name__ == "__main__":
     assert local()
-    output = Path("measurements.csv")
+    output = Path("diverse.csv")
     start = len(output.read_text().splitlines()) if output.exists() else 0
     with sync_playwright() as pw:
         browser = pw.chromium.launch(channel="msedge")
@@ -119,7 +181,7 @@ if __name__ == "__main__":
             result = [
                 i,
                 language,
-                ["pdf", "scan", "rotation"][i % 3],
+                ["pdf", "scan", "camera"][i % 3],
                 hits,
                 14,
                 int(valid),
@@ -127,5 +189,5 @@ if __name__ == "__main__":
             with output.open("a", newline="") as f:
                 csv.writer(f).writerow(result)
             print(result, flush=True)
-            time.sleep(5)
+            time.sleep(3)
         browser.close()
