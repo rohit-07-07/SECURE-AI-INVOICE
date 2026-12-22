@@ -6,26 +6,34 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('ledger', '0002_policies'),
+        ("ledger", "0002_policies"),
     ]
 
     operations = [
         migrations.CreateModel(
-            name='Vendor',
+            name="Vendor",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('company', models.TextField()),
-                ('supplier', models.TextField()),
-                ('city', models.TextField()),
-                ('destination', models.TextField(default='SIM-PRIMARY')),
-                ('pending', models.TextField(blank=True)),
-                ('verified', models.DateTimeField(null=True)),
-                ('verifier', models.TextField()),
-                ('last_step', models.BigIntegerField(default=0)),
-                ('orders', models.JSONField(default=dict)),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("company", models.TextField()),
+                ("supplier", models.TextField()),
+                ("city", models.TextField()),
+                ("destination", models.TextField(default="SIM-PRIMARY")),
+                ("pending", models.TextField(blank=True)),
+                ("verified", models.DateTimeField(null=True)),
+                ("verifier", models.TextField()),
+                ("last_step", models.BigIntegerField(default=0)),
+                ("orders", models.JSONField(default=dict)),
             ],
             options={
-                'unique_together': {('company', 'supplier')},
+                "unique_together": {("company", "supplier")},
             },
         ),
     ]

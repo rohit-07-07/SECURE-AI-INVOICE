@@ -18,5 +18,8 @@
   },
   "optionalDependencies": {
     "@embedded-postgres/windows-x64": "19.0.0-beta.20"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3"
   }
 }

@@ -9,67 +9,100 @@ class Migration(migrations.Migration):
 
     initial = True
 
-    dependencies = [
-    ]
+    dependencies = []
 
     operations = [
         migrations.CreateModel(
-            name='Account',
+            name="Account",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('name', models.CharField(max_length=80, unique=True)),
-                ('password', models.TextField()),
-                ('company', models.CharField(max_length=80)),
-                ('state', models.CharField(max_length=2)),
-                ('supplier', models.CharField(blank=True, max_length=80)),
-                ('role', models.CharField(max_length=12)),
-                ('otp', models.TextField(blank=True)),
-                ('last_step', models.BigIntegerField(default=0)),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("name", models.CharField(max_length=80, unique=True)),
+                ("password", models.TextField()),
+                ("company", models.CharField(max_length=80)),
+                ("state", models.CharField(max_length=2)),
+                ("supplier", models.CharField(blank=True, max_length=80)),
+                ("role", models.CharField(max_length=12)),
+                ("otp", models.TextField(blank=True)),
+                ("last_step", models.BigIntegerField(default=0)),
             ],
         ),
         migrations.CreateModel(
-            name='Counter',
+            name="Counter",
             fields=[
-                ('key', models.TextField(primary_key=True, serialize=False)),
-                ('hits', models.IntegerField(default=0)),
+                ("key", models.TextField(primary_key=True, serialize=False)),
+                ("hits", models.IntegerField(default=0)),
             ],
         ),
         migrations.CreateModel(
-            name='Event',
+            name="Event",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('company', models.TextField()),
-                ('actor', models.TextField()),
-                ('action', models.TextField()),
-                ('target', models.TextField()),
-                ('result', models.IntegerField()),
-                ('at', models.DateTimeField(auto_now_add=True)),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("company", models.TextField()),
+                ("actor", models.TextField()),
+                ("action", models.TextField()),
+                ("target", models.TextField()),
+                ("result", models.IntegerField()),
+                ("at", models.DateTimeField(auto_now_add=True)),
             ],
         ),
         migrations.CreateModel(
-            name='Invoice',
+            name="Invoice",
             fields=[
-                ('id', models.UUIDField(default=uuid.uuid4, primary_key=True, serialize=False)),
-                ('company', models.TextField()),
-                ('supplier', models.TextField()),
-                ('makers', models.JSONField(default=list)),
-                ('approvals', models.JSONField(default=list)),
-                ('status', models.TextField(default='Uploaded')),
-                ('data', models.JSONField(default=dict)),
-                ('issues', models.JSONField(default=list)),
-                ('created', models.DateTimeField(auto_now_add=True)),
-                ('version', models.IntegerField(default=0)),
+                (
+                    "id",
+                    models.UUIDField(
+                        default=uuid.uuid4, primary_key=True, serialize=False
+                    ),
+                ),
+                ("company", models.TextField()),
+                ("supplier", models.TextField()),
+                ("makers", models.JSONField(default=list)),
+                ("approvals", models.JSONField(default=list)),
+                ("status", models.TextField(default="Uploaded")),
+                ("data", models.JSONField(default=dict)),
+                ("issues", models.JSONField(default=list)),
+                ("created", models.DateTimeField(auto_now_add=True)),
+                ("version", models.IntegerField(default=0)),
             ],
         ),
         migrations.CreateModel(
-            name='Session',
+            name="Session",
             fields=[
-                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
-                ('access', models.CharField(max_length=64, unique=True)),
-                ('refresh', models.CharField(max_length=64, unique=True)),
-                ('expires', models.DateTimeField()),
-                ('deadline', models.DateTimeField()),
-                ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, to='ledger.account')),
+                (
+                    "id",
+                    models.BigAutoField(
+                        auto_created=True,
+                        primary_key=True,
+                        serialize=False,
+                        verbose_name="ID",
+                    ),
+                ),
+                ("access", models.CharField(max_length=64, unique=True)),
+                ("refresh", models.CharField(max_length=64, unique=True)),
+                ("expires", models.DateTimeField()),
+                ("deadline", models.DateTimeField()),
+                (
+                    "user",
+                    models.ForeignKey(
+                        on_delete=django.db.models.deletion.CASCADE, to="ledger.account"
+                    ),
+                ),
             ],
         ),
     ]

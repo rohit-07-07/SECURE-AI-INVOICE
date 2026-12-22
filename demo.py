@@ -1,36 +1,81 @@
-import os,secrets,pyotp
+import os, secrets, pyotp
 from pathlib import Path
 from dotenv import load_dotenv
+
 load_dotenv()
-load_dotenv('.env.local')
-os.environ.update(PGUSER='postgres',PGPASSWORD=Path('.pgpw').read_text() if Path('.pgpw').exists() else os.environ['POSTGRES_PASSWORD'],DJANGO_SETTINGS_MODULE='core.settings')
+load_dotenv(".env.local")
+os.environ.update(
+    PGUSER="postgres",
+    PGPASSWORD=(
+        Path(".pgpw").read_text()
+        if Path(".pgpw").exists()
+        else os.environ["POSTGRES_PASSWORD"]
+    ),
+    DJANGO_SETTINGS_MODULE="core.settings",
+)
 import django
+
 django.setup()
 from django.contrib.auth.hashers import make_password
 from ledger.models import Account
 from django.db import transaction
+
 with transaction.atomic():
-    for name,role,company,supplier in [
-        ('supplier','supplier','Kaveri','Lotus Steel'),('second','supplier','Kaveri','Arun Tools'),
-        ('clerk','clerk','Kaveri',''),('reviewer','approver','Kaveri',''),
-        ('reviewer2','approver','Kaveri',''),('admin','admin','Kaveri',''),
-        ('outside','supplier','Other','Lotus Steel')]:
+    for name, role, company, supplier in [
+        ("supplier", "supplier", "Kaveri", "Lotus Steel"),
+        ("second", "supplier", "Kaveri", "Arun Tools"),
+        ("clerk", "clerk", "Kaveri", ""),
+        ("reviewer", "approver", "Kaveri", ""),
+        ("reviewer2", "approver", "Kaveri", ""),
+        ("admin", "admin", "Kaveri", ""),
+        ("outside", "supplier", "Other", "Lotus Steel"),
+    ]:
         if Account.objects.filter(name=name).exists():
             continue
-        password=secrets.token_urlsafe(18)
-        otp=pyotp.random_base32() if role in ('admin','approver') else ''
-        Account.objects.create(name=name,role=role,company=company,supplier=supplier,
-            password=make_password(password),otp=otp,state='33')
-        with open(os.getenv('DEMO_FILE','.env.demo'),'a',encoding='utf8') as file:
-            file.write(f'{name} {password} {otp}\\n'.replace('\\n',chr(10)))
-
+        password = secrets.token_urlsafe(18)
+        otp = pyotp.random_base32() if role in ("admin", "approver") else ""
+        Account.objects.create(
+            name=name,
+            role=role,
+            company=company,
+            supplier=supplier,
+            password=make_password(password),
+            otp=otp,
+            state="33",
+        )
+        with open(os.getenv("DEMO_FILE", ".env.demo"), "a", encoding="utf8") as file:
+            print(name, password, otp, file=file)
 from ledger.models import Vendor
-for user in Account.objects.filter(role='supplier'):
-    vendor,created=Vendor.objects.get_or_create(company=user.company,supplier=user.supplier,defaults={
-        'city':'Coimbatore','verifier':pyotp.random_base32(),
-        'orders':{'PO-101':[{'description':'Steel bar','price':'50000','ordered':'2','received':'2','receipt':'GR-101'}],
-                  'PO-102':[{'description':'SS bolt M8','price':'10','ordered':'100','received':'100','receipt':'GR-102'}]}})
-    if created:
-        with open(os.getenv('DEMO_FILE','.env.demo'),'a',encoding='utf8') as f:
-            print('callback-'+user.name,vendor.verifier,file=f)
 
+for user in Account.objects.filter(role="supplier"):
+    vendor, created = Vendor.objects.get_or_create(
+        company=user.company,
+        supplier=user.supplier,
+        defaults={
+            "city": "Coimbatore",
+            "verifier": pyotp.random_base32(),
+            "orders": {
+                "PO-101": [
+                    {
+                        "description": "Steel bar",
+                        "price": "50000",
+                        "ordered": "2",
+                        "received": "2",
+                        "receipt": "GR-101",
+                    }
+                ],
+                "PO-102": [
+                    {
+                        "description": "SS bolt M8",
+                        "price": "10",
+                        "ordered": "100",
+                        "received": "100",
+                        "receipt": "GR-102",
+                    }
+                ],
+            },
+        },
+    )
+    if created:
+        with open(os.getenv("DEMO_FILE", ".env.demo"), "a", encoding="utf8") as f:
+            print("callback-" + user.name, vendor.verifier, file=f)

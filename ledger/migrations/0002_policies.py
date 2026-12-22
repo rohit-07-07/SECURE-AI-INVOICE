@@ -1,7 +1,8 @@
 ﻿from django.db import migrations
 
+
 class Migration(migrations.Migration):
-    dependencies = [('ledger','0001_initial')]
+    dependencies = [("ledger", "0001_initial")]
     operations = [migrations.RunSQL("""
     GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO invoice_app;
     GRANT SELECT, UPDATE(last_step) ON ledger_account TO invoice_app;

@@ -1,4 +1,4 @@
-﻿x-api: &api
+x-api: &api
   build: .
   environment: &env
     SECRET_KEY: ${SECRET_KEY:?required}
@@ -32,6 +32,8 @@ services:
       <<: *env
       DEMO_FILE: /app/.services/accounts
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - enrollment:/app/.services
     command: ["sh","-c","python bootstrap.py && python demo.py"]
     depends_on:
       db:
@@ -54,6 +56,7 @@ services:
         condition: service_started
     ports: ["127.0.0.1:8000:8000"]
 volumes:
+  enrollment:
   database:
   signatures:
   files:

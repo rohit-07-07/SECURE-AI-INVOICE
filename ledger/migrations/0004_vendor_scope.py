@@ -1,8 +1,9 @@
 ﻿from django.db import migrations
 
+
 class Migration(migrations.Migration):
-    dependencies=[('ledger','0003_vendor')]
-    operations=[migrations.RunSQL("""
+    dependencies = [("ledger", "0003_vendor")]
+    operations = [migrations.RunSQL("""
     GRANT SELECT,UPDATE(destination,pending,verified,last_step) ON ledger_vendor TO invoice_app;
     ALTER TABLE ledger_vendor ENABLE ROW LEVEL SECURITY;
     ALTER TABLE ledger_vendor FORCE ROW LEVEL SECURITY;
