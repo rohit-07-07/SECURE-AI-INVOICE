@@ -12,3 +12,4 @@ static/
 .services/
 passive-results*.json
 jbrofuzz/
+!examples/*.pdf

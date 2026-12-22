@@ -1,0 +1,97 @@
+# Folio | Secure AI Invoice-to-Payment Platform
+
+Folio is a local hiring-task demo built with React, Django, PostgreSQL, ClamAV and Gemini. Suppliers submit invoices, clerks check the extracted fields, and approvers sign off. An export creates a simulation CSV with fictitious destination labels. There is no bank connection.
+
+**Use synthetic documents only.** Images and prompts go to Google. Never use private invoices, real bank details or card numbers. The application cannot guarantee automatic redaction of arbitrary uploaded content. See [security](SECURITY.md), [evaluation](EVALUATION.md), [traceability](REQUIREMENTS_CHECKLIST.md) and [video script](DEMO.md).
+
+## Start here
+
+The provisioned Windows workspace uses Python 3.13, Node 24, PostgreSQL on port 55439, a ClamAV daemon on 3310 and a separate preview server on 9010. Open [Folio](http://localhost:8000/) using localhost for the application. The preview server uses 127.0.0.1. After a reboot, resume the provisioned workspace from PowerShell with the following command.
+
+```powershell
+.venv\Scripts\python resume_local.py
+```
+
+Open the ignored file `.env.demo` privately in your editor. Each line has a username, random password and optional TOTP enrollment secret. Use a TOTP authenticator with a 30-second period. Never show that file on screen during recording. Lines beginning with callback- are simulated independent contacts. Distribute each seed only to its intended holder before a multi-person demo.
+
+| Account | Access |
+| --- | --- |
+| supplier, second | Two suppliers in Kaveri |
+| outside | Separate company with a similarly named supplier |
+| clerk | Invoice entry, matching and batch preview |
+| reviewer, reviewer2 | Independent approvers, MFA at sign-in and fresh MFA for export |
+| admin | Audit history and verification of requested destination changes |
+
+### Clean checkout with Docker
+
+Install Python 3, Docker Engine with the Compose plugin and allow sufficient memory for ClamAV. Put only GEMINI_API_KEY in an ignored UTF-8 `.env` file for local use. Obtain it from [AI Studio](https://aistudio.google.com/apikey). Check [pricing and data handling](https://ai.google.dev/gemini-api/docs/pricing) before use. The default model is gemini-3.1-flash-lite. Free quotas and availability vary.
+
+```sh
+python start.py
+```
+
+This generates ignored local credentials in .env.compose, builds React, provisions PostgreSQL, applies migrations and starts the scanner, app and private preview service. Do not run both stacks on the same ports. Allow time for signature updates before uploading. The Compose path has not been run on this Windows host. Retrieve enrollment data from the isolated enrollment volume into an ignored file on a trusted workstation.
+
+```sh
+docker compose --env-file .env.compose run --rm --no-deps init cat /app/.services/accounts > .env.demo
+docker compose --env-file .env.compose logs scanner
+docker compose --env-file .env.compose stop
+```
+
+### Try the workflow
+
+1. Sign in as supplier. Upload [steel.pdf](examples/steel.pdf), select it and ask the invoice copilot “Read this invoice”. [quarantine.pdf](examples/quarantine.pdf) tests a hidden command. The existing Windows database already has an approved copy of the steel invoice, so reuploading it should produce duplicate evidence. Use an isolated browser run for a fresh demo.
+2. Inspect the preview and confidence highlights, enter a due date if desired and validate. Incorrect math blocks submission. Use clerk to match PO-101 to its receipt and invoice. The order fixtures are in demo.py. PO-102 illustrates semantic matching for M8 bolts.
+3. Approve with reviewer and reviewer2. Above ₹100,000 two distinct signatures are required. Editing cancels earlier approvals. A maker cannot approve.
+4. Ask the workspace copilot “Show unpaid invoices over 50000 from Coimbatore”. Use “Prepare a payment batch for today” to preview approved invoices. A clerk can preview. An approver must request their own preview and enter a new code to export. Wait for the authenticator to advance after login. The preview expires after five minutes.
+5. Test a destination change separately. Request the other simulation alias as supplier. Have admin call the pre-registered contact and enter the independent code. Release remains blocked for 48 hours after verification. The callback is a manual simulation.
+6. Inspect events as admin. Check isolation as second and outside. Use the header theme toggle to save a local preference.
+
+[Review screenshot](review.png) · [Duplicate evidence](fraud.png) · [Payment confirmation](payment.png) · [Mobile light](mobile-light.png) · [Mobile dark](mobile-dark.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  R[React browser] -->|POST JSON or multipart + CSRF| D[Django REST views]
+  D -->|opaque session and role| A[Account and session]
+  D -->|transaction-local scope| P[(PostgreSQL RLS)]
+  D -->|INSTREAM| C[ClamAV]
+  D -->|sanitized raster pages| B[Private storage]
+  R -->|90 second signed URL| B
+  D -->|tool selection and vision| G[Gemini]
+  D -->|approver and fresh TOTP| X[Simulated CSV]
+```
+
+- React and esbuild provide a small client. Django handles authorization, validation, version checks and database transactions. The browser never holds the AI key. CSS handles responsive layouts without an additional UI framework.
+- Account maps one identity to one company and role. Session stores hashes of rotating random credentials. Invoice stores a UUID, tenant, supplier, status, maker and approver IDs, revision and JSON fields. Vendor holds destination state, offline contact secret and seeded order/receipt fixtures. Event is insert-only to the app role, with admin-scoped reads. Counter implements windowed request limits.
+- The runtime database role is invoice_app. Bootstrap uses a separate privileged identity. PostgreSQL policies cover Invoice, Vendor and Event reads. The login tables are shared identity infrastructure. Django scopes queries with transaction-local PostgreSQL settings. This protects against omitted ORM filters but cannot contain a compromised application process.
+- Copilot uses [Gemini function calls](https://ai.google.dev/gemini-api/docs/function-calling) for read, checks, match, filter and preview. Invoice bytes never go to the tool selector. The extraction call has no tools. Pydantic validates output, then Decimal arithmetic checks values. AI proposes semantic correspondences, while the server enforces unique mappings, receipt quantities and configured tolerance. Payment execution is absent from the tool catalog.
+- Files are limited to 5 MB and five PDF pages. The scanner must report clean. PDFium and Pillow decode and re-encode to JPEG for isolated display. Original active content is discarded. This sacrifices source-file archival fidelity. ImageHash compares the first page, which can overflag shared templates. The same amount is a conservative review trigger. MATCH_PERCENT defaults to 2 and is bounded from 0 to 20. Historical price jumps use 20%.
+- An approved row, current revision, unchanged destination, fresh TOTP, row locks and a signed preview are required to simulate an export. Paid means the simulation file was created. It does not confirm settlement or schedule a real transfer.
+
+## Development and tests
+
+Use a virtual environment with requirements-dev.txt, npm ci and npm run build. Run commands below with the environment activated. Python verification creates a disposable test database using the bootstrap identity. Run only on a development cluster.
+
+```sh
+python verify.py
+python security_checks.py
+python run_browser.py
+python layout_test.py
+python evaluate.py 30
+npm audit
+python -m pip_audit --local
+```
+
+The last three Python application tests require the provisioned local Windows services and Edge. run_browser.py uses the local cluster, a unique temporary database and generated accounts. It calls Gemini and removes that test database on exit. layout_test.py uses the first local supplier. evaluate.py resumes from measurements.csv and uses one live extraction per new case. Rename the CSV before a new measurement run. ZAP automation uses zap.yaml with the application on localhost. GitHub Actions configures the database suite and a passive baseline. Live model tests stay local to avoid exposing secrets to pull requests.
+
+## Deployment preparation
+
+Use Dockerfile as a build template. Keep the local Compose stack private. Replace the placeholders in nginx.conf with a dedicated HTTPS host and certificate paths. Terminate TLS at a trusted proxy, restrict web access to that proxy and allow only the internal scanner and database network. Set TRUST_PROXY=1 only when the proxy overwrites forwarded headers. Omit LOCAL. Set HOSTS, SECRET_KEY, PGHOST, PGPORT, PGDATABASE, PGPASSWORD, PGSSLMODE=verify-full, PGSSLROOTCERT and CLAM_HOST. Use a restricted database role, separate migration identity and a secret manager. The current bootstrap assumes a postgres administrator and a dedicated cluster. Adapt grants with the database operator for managed hosting.
+
+Configure a private S3 bucket with public access blocked, a scoped workload identity, AWS_DEFAULT_REGION, BUCKET and MEDIA_ORIGIN matching the signed object URL host. S3_ENDPOINT is optional for compatible private storage. Configure lifecycle deletion and suppress signed query strings in logs. Set GEMINI_API_KEY and optionally GEMINI_MODEL. Keep local enrollment files, PostgreSQL data and secrets outside images. Run migrations and python manage.py check --deploy in staging, test TLS, denial cases, signed URLs and scanner readiness, then run the security suite against the intended deployment before sharing a URL.
+
+## Remaining work
+
+No public deployment, remote repository, reviewer invitation, hosted CI result or video recording exists. Docker, HTTPS proxy and S3 have not been exercised here. Move TOTP seeds to protected key storage, isolate document parsing in resource-limited workers, provision real callback custody, add investigation and false-positive resolution, support supplier onboarding and live ERP imports, improve tax-rate handling and benchmark independently sourced scans and photographs. Add full email intake, a verifiable ledger and concurrency stress coverage only if expanding to Level 3.

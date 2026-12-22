@@ -152,10 +152,15 @@ class Security(TestCase):
         self.client.cookies["refresh"] = old
         self.assertEqual(self.post("refresh").status_code, 403)
 
-    def test_limit(self):
+    @patch("ledger.views.time")
+    def test_limit(self, clock):
+        clock.time.return_value = 1200
         for _ in range(6):
             self.assertEqual(self.post("login", name="s", password="").status_code, 401)
         self.assertEqual(self.post("login", name="s", password="").status_code, 429)
+
+        clock.time.return_value = 1260
+        self.assertEqual(self.post("login", name="s", password="").status_code, 401)
 
     def test_csrf(self):
         self.client = Client(enforce_csrf_checks=True)
@@ -393,6 +398,7 @@ class Security(TestCase):
             ("A6", "70000", "0", "50000", False),
         ]
         scores = []
+        duplicate_hits = []
         for number, total, fingerprint, price, label in cases:
             data = deepcopy(self.row.data)
             data["bill"].update(number=number, total=total)
@@ -401,7 +407,17 @@ class Security(TestCase):
             row = Invoice(
                 company="One", supplier="Alpha", data=data, created=self.row.created
             )
-            scores.append((bool(fraud(row)), label))
+            evidence = fraud(row)
+            scores.append((bool(evidence), label))
+            duplicate_hits.append(
+                any(
+                    "image distance" in reason
+                    or "same number" in reason
+                    or "same total" in reason
+                    for reason in evidence
+                )
+            )
+        self.assertEqual(duplicate_hits, [True, True, True, False, False, False])
         self.assertEqual(scores.count((True, True)), 3)
         self.assertEqual(scores.count((True, False)), 1)
         self.assertEqual(scores.count((False, True)), 0)
@@ -435,3 +451,16 @@ class Security(TestCase):
         self.assertFalse(valid_gstin("27AAPFU0939F1ZA"))
         self.bill["lines"][0]["quantity"] = "1"
         self.assertIn("Line 1", str(validate(Bill(**self.bill), "27")))
+
+    def test_due_week_combined(self):
+        from .operations import select_rows
+        from datetime import timedelta
+        from django.utils.timezone import localdate
+
+        self.login("c")
+        self.post("list")
+        filters = dict(minimum=50000, city="Mumbai", unpaid=True, week=True)
+        for offset, expected in [(0, 1), (7, 0), (-7, 0)]:
+            self.row.data["due"] = str(localdate() + timedelta(days=offset))
+            self.row.save(update_fields=["data"])
+            self.assertEqual(len(select_rows(filters)), expected)

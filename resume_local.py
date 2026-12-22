@@ -1,4 +1,4 @@
-﻿"""Resume the already provisioned Windows workspace, including after a reboot."""
+"""Resume the already provisioned Windows workspace, including after a reboot."""
 
 from pathlib import Path
 import subprocess, sys, time, socket, os
