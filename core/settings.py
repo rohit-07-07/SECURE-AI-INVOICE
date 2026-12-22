@@ -1,9 +1,9 @@
-﻿import os
+import os
 from pathlib import Path
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / '.env')
+load_dotenv(ROOT / '.env',encoding='utf-8-sig')
 load_dotenv(ROOT / '.env.local')
 env = os.environ
 SECRET_KEY = env['SECRET_KEY']
@@ -34,6 +34,8 @@ def headers(next_handler):
     def middleware(request):
         response = next_handler(request)
         response['Content-Security-Policy'] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
+        response['Content-Security-Policy'] += '; img-src ' + (env.get('MEDIA_ORIGIN','http://127.0.0.1:9010') if not CSRF_COOKIE_SECURE else env.get('MEDIA_ORIGIN',chr(39)+'none'+chr(39)))
         response['Cache-Control'] = 'no-store'
         return response
     return middleware
+

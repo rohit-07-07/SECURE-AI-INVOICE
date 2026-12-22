@@ -1,3 +1,177 @@
-from django.shortcuts import render
+﻿import hashlib, secrets, json, time, uuid
+from datetime import timedelta
+from django.conf import settings
+from django.db import connection,transaction
+from django.http import JsonResponse,HttpResponse
+from django.middleware.csrf import get_token,rotate_token
+from django.utils.timezone import now
+from django.contrib.auth.hashers import check_password,make_password
+import pyotp
+from .models import Account,Session,Invoice,Event
+from .finance import Bill,approve,validate
+from . import documents
 
-# Create your views here.
+dummy = make_password(secrets.token_urlsafe())
+
+def index(request):
+    get_token(request)
+    return HttpResponse("""<!doctype html><html lang="en"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Folio | Invoice workspace</title><link rel="stylesheet" href="/app.css">
+    <div id="root"></div><script defer src="/app.js"></script></html>""")
+
+def digest(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+def scope(user):
+    with connection.cursor() as cur:
+        cur.execute("SELECT set_config('app.company',%s,true), set_config('app.role',%s,true), set_config('app.supplier',%s,true)",[user.company,user.role,user.supplier])
+
+def audit(user,action,target,result):
+    with connection.cursor() as cur:
+        cur.execute("INSERT INTO ledger_event(company,actor,action,target,result,at) VALUES (%s,%s,%s,%s,%s,now())",
+            [user.company if user else '',user.name if user else 'anonymous',action,target,result])
+
+def limit(key,count):
+    with connection.cursor() as cur:
+        cur.execute("""INSERT INTO ledger_counter(key,hits) VALUES(%s,1)
+          ON CONFLICT(key) DO UPDATE SET hits=ledger_counter.hits+1 RETURNING hits""",
+          [digest(key+str(int(time.time()//60)))])
+        return cur.fetchone()[0]>count
+
+def issue(request,user,deadline):
+    response=JsonResponse({'ok':True})
+    tokens={}
+    rotate_token(request)
+    for key,seconds in [('access',600),('refresh',28800)]:
+        token=secrets.token_urlsafe(40)
+        tokens[key]=digest(token)
+        response.set_cookie(key,token,max_age=seconds,httponly=True,secure=settings.CSRF_COOKIE_SECURE,samesite='Strict')
+    Session.objects.create(**tokens,user=user,expires=now()+timedelta(minutes=10),deadline=deadline)
+    return response
+
+def require(condition):
+    if not condition:
+        raise PermissionError
+
+def api(request,action):
+    if request.method!='POST':
+        return HttpResponse(status=405)
+    request.actor=None
+    request.target=''
+    request.tool=''
+    try:
+        data=request.POST if request.content_type=='multipart/form-data' else json.loads(request.body)
+        if not isinstance(data,dict):
+            raise ValueError
+        with transaction.atomic():
+            response=dispatch(request,action,data)
+    except PermissionError:
+        response=JsonResponse({'error':'Access denied or verification failed'},status=403)
+    except (ValueError,TypeError,Invoice.DoesNotExist):
+        response=JsonResponse({'error':'Check the document, required fields and invoice status'},status=400)
+    except Exception as error:
+        print('Service failure',action,type(error).__name__)
+        response=JsonResponse({'error':'Service unavailable. Ask your administrator to check configuration.'},status=503)
+    audit(request.actor,action,request.target,response.status_code)
+    if request.tool:
+        audit(request.actor,request.tool,request.target,response.status_code)
+    return response
+
+def dispatch(r,action,d):
+    if action=='login':
+        name=str(d.get('name',''))[:80]
+        r.actor=user=Account.objects.filter(name=name).first()
+        if limit('ip'+r.META['REMOTE_ADDR'],25) or limit('user'+name,6):
+            return JsonResponse({'error':'Try again in a minute'},status=429)
+        valid=check_password(d.get('password',''),user.password if user else dummy)
+        if valid and user and user.role in ('approver','admin'):
+            step=int(time.time()//30)
+            valid=user.otp and pyotp.TOTP(user.otp).verify(str(d.get('otp','')),for_time=step*30)
+            if valid:
+                valid=Account.objects.filter(pk=user.pk,last_step__lt=step).update(last_step=step)
+        if not user or not valid:
+            return JsonResponse({'error':'Check credentials and current authenticator code'},status=401)
+        return issue(r,user,now()+timedelta(hours=8))
+    if action=='refresh':
+        session=Session.objects.select_for_update().filter(refresh=digest(r.COOKIES.get('refresh','')),deadline__gt=now()).first()
+        require(session)
+        r.actor=session.user
+        session.delete()
+        return issue(r,r.actor,session.deadline)
+    session=Session.objects.filter(access=digest(r.COOKIES.get('access','')),expires__gt=now(),deadline__gt=now()).first()
+    if not session:
+        return JsonResponse({'error':'Sign in again'},status=401)
+    user=r.actor=session.user
+    scope(user)
+    if action=='logout':
+        session.delete()
+        out=JsonResponse({})
+        out.delete_cookie('access')
+        out.delete_cookie('refresh')
+        return out
+    if action=='list':
+        return JsonResponse(dict(user=user.name,company=user.company,role=user.role,
+            invoices=list(Invoice.objects.order_by('-created').values()),
+            suppliers=list(Account.objects.filter(company=user.company,role='supplier').values_list('supplier',flat=True)) if user.role=='clerk' else []))
+    if action=='audit':
+        require(user.role=='admin')
+        return JsonResponse({'events':list(Event.objects.order_by('-at').values()[:250])})
+    if action=='upload':
+        require(user.role in ('supplier','clerk'))
+        supplier=user.supplier if user.role=='supplier' else d.get('supplier')
+        require(supplier and Account.objects.filter(company=user.company,role='supplier',supplier=supplier).exists())
+        file=r.FILES.get('file')
+        if not file or file.size>5000000:
+            raise ValueError
+        raw=file.read()
+        documents.scan(raw)
+        try:
+            pages,hidden=documents.render(raw)
+        except Exception:
+            raise ValueError
+        row=Invoice(company=user.company,supplier=supplier,makers=[user.pk],data={'pages':len(pages)})
+        r.target=str(row.id)
+        documents.store(row,pages)
+        if hidden:
+            row.status='Hold'
+            row.issues=['Possible embedded instructions. Refer to finance.']
+        row.save()
+        return JsonResponse({'id':row.id})
+    r.target=str(uuid.UUID(str(d.get('id'))))
+    row=Invoice.objects.select_for_update().get(pk=r.target)
+    if action=='preview':
+        return JsonResponse({'urls':documents.preview(row)})
+    require(row.version==d.get('version'))
+    if action=='approve':
+        approve(row,user)
+    elif action in ('copilot','save'):
+        require(user.role in ('clerk','supplier','approver','admin'))
+        if action=='copilot':
+            r.tool=documents.choose(str(d.get('message',''))[:500])
+            if r.tool=='show_checks':
+                return JsonResponse({'answer':' · '.join(row.issues) or 'No recorded issues. Status is '+row.status})
+        require(user.role in ('clerk','supplier') and row.status not in ('Approved','Hold'))
+        if action=='copilot':
+            reading=documents.extract(row)
+            if reading.suspicious:
+                row.status='Hold'
+                row.issues=['Suspicious instructions. Human investigation required.']
+            else:
+                row.data.update(reading.model_dump())
+                row.status='Review'
+                row.issues=validate(reading.bill,user.state)
+        else:
+            require('bill' in row.data)
+            bill=Bill.model_validate(d.get('bill'))
+            row.data['bill']=bill.model_dump()
+            row.issues=validate(bill,user.state)
+            row.status='Review' if row.issues else 'Pending'
+        row.approvals=[]
+        row.makers=list(set(row.makers+[user.pk]))
+    else:
+        raise PermissionError
+    row.version+=1
+    row.save()
+    return JsonResponse({'answer':row.status})
+
