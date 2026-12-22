@@ -10,7 +10,7 @@ RUN pip install --upgrade pip && pip install --no-cache-dir -r requirements.txt 
 COPY --from=assets /src/static static
 COPY core core
 COPY ledger ledger
-COPY security_checks.py manage.py bootstrap.py demo.py media_server.py verify.py ./
+COPY fixture_pdf.py security_checks.py manage.py bootstrap.py demo.py media_server.py verify.py ./
 RUN mkdir .services && chown folio .services
 USER folio
 CMD ["gunicorn","--workers=2","--timeout=155","--bind=0.0.0.0:8000","core.wsgi:application"]

@@ -1,0 +1,68 @@
+# Private application network. Attach a separately managed TLS proxy to it.
+x-runtime: &runtime
+  build: .
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+services:
+  web:
+    <<: *runtime
+    environment:
+      HOSTS: ${HOSTS:?required}
+      SECRET_KEY: ${SECRET_KEY:?required}
+      LOCAL: '0'
+      HSTS_SUBDOMAINS: ${HSTS_SUBDOMAINS:-0}
+      HSTS_PRELOAD: ${HSTS_PRELOAD:-0}
+      TRUST_PROXY: '1'
+      PGHOST: ${PGHOST:?required}
+      PGDATABASE: ${PGDATABASE:?required}
+      PGPORT: ${PGPORT:-5432}
+      PGPASSWORD: ${PGPASSWORD:?required}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/db-ca
+      CLAM_HOST: scanner
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?required}
+      MEDIA_VOLUME: /app/.services
+      MEDIA_DATA_KEY: ${MEDIA_DATA_KEY:?required}
+      MEDIA_PRIVATE_KEY: ${MEDIA_PRIVATE_KEY:?required}
+      MEDIA_ORIGIN: ${MEDIA_ORIGIN:?required}
+      SMTP_HOST: ${SMTP_HOST:?required}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:?required}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?required}
+      SMTP_FROM: ${SMTP_FROM:?required}
+      MATCH_PERCENT: ${MATCH_PERCENT:-2}
+    volumes: ["files:/app/.services"]
+    secrets: [db-ca]
+    depends_on:
+      scanner:
+        condition: service_healthy
+    expose: ["8000"]
+  media:
+    <<: *runtime
+    environment:
+      HOSTS: ${HOSTS:?required}
+      MEDIA_ORIGIN: ${MEDIA_ORIGIN:?required}
+      MEDIA_PUBLIC_KEY: ${MEDIA_PUBLIC_KEY:?required}
+      MEDIA_DATA_KEY: ${MEDIA_DATA_KEY:?required}
+      MEDIA_VOLUME: /app/.services
+    volumes: ["files:/app/.services:ro"]
+    command: ["gunicorn","--bind=0.0.0.0:9010","ledger.vault:application"]
+    expose: ["9010"]
+  scanner:
+    image: clamav/clamav:stable
+    restart: unless-stopped
+    volumes: ["signatures:/var/lib/clamav"]
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 20s
+      start_period: 180s
+      retries: 10
+secrets:
+  db-ca:
+    file: ${DB_CA_FILE:?required}
+volumes:
+  files:
+  signatures:

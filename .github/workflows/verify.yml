@@ -1,5 +1,5 @@
 name: PostgreSQL and browser security
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 jobs:
@@ -8,14 +8,29 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: python validate_compose.py
+      - name: Audit dependencies
+        run: |
+          npm ci
+          npm run build
+          npm audit
+          python -m pip install -r requirements-dev.txt
+          python verify_https.py
+          pip-audit -r requirements-dev.txt
       - run: python start.py
       - name: Test against disposable database
         run: |
-          docker compose --env-file .env.compose run --rm --no-deps init sh -c "pip install --user reportlab && python verify.py"
+          docker compose --env-file .env.compose run --rm --no-deps init sh -c "pip install --user aiosmtpd==1.4.6 && python verify.py"
           curl --fail --retry 15 --retry-connrefused http://localhost:8000/
       - name: Check clean and EICAR fixtures with the scanner
         run: |
-          docker compose --env-file .env.compose run --rm --no-deps init sh -c 'pip install --user reportlab && python -c "import clamd,time
+          docker compose --env-file .env.compose run --rm --no-deps init sh -c 'python -c "import clamd,time
           for i in range(100):
               try:
                   if clamd.ClamdNetworkSocket(host=\"scanner\").ping():
@@ -33,5 +48,18 @@ jobs:
         with:
           name: passive-report
           path: reports/scan.json
+      - name: Package a manually requested release without pushing
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          docker build -t folio:${{ github.sha }} .
+          docker save folio:${{ github.sha }} | gzip > folio-image.tar.gz
+          sha256sum folio-image.tar.gz > folio-image.sha256
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: folio-release
+          path: |
+            folio-image.tar.gz
+            folio-image.sha256
       - if: always()
         run: docker compose --env-file .env.compose down -v

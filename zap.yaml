@@ -18,6 +18,17 @@ jobs:
       - url: http://localhost:8000/app.css
         method: GET
         responseCode: 200
+      - url: http://localhost:8000/api/list
+        method: GET
+        responseCode: 405
+      - url: http://localhost:8000/api/login
+        method: POST
+        data: '{}'
+        responseCode: 403
+      - url: http://localhost:8000/api/pay
+        method: POST
+        data: '{}'
+        responseCode: 403
   - type: passiveScan-wait
     parameters:
       maxDuration: 2

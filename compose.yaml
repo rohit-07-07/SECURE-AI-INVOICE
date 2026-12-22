@@ -46,6 +46,7 @@ services:
     <<: *api
     environment:
       <<: *env
+      MATCH_PERCENT: ${MATCH_PERCENT:-2}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
     depends_on:
       init:
