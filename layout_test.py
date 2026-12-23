@@ -1,11 +1,11 @@
-from browser_test import make_server, application, threading, sync_playwright, Path
-from playwright.sync_api import expect
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from level3_browser import local_app
 
-with make_server("127.0.0.1", 8078, application) as server, sync_playwright() as p:
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+with local_app() as base, sync_playwright() as p:
     browser = p.chromium.launch(channel="msedge")
     page = browser.new_page(viewport=dict(width=360, height=800))
-    page.goto("http://localhost:8078")
+    page.goto(base)
     page.click(".theme")
     page.reload()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -14,6 +14,7 @@ with make_server("127.0.0.1", 8078, application) as server, sync_playwright() as
     page.fill("[name=password]", password)
     page.click(".login button")
     page.wait_for_selector(".upload")
+    page.get_by_text("Live updates", exact=True).wait_for()
     for width in (360, 768, 1440):
         page.set_viewport_size(dict(width=width, height=950))
         for _ in range(2):
@@ -26,5 +27,5 @@ with make_server("127.0.0.1", 8078, application) as server, sync_playwright() as
                 )
             page.click(".theme")
     print("Layout checks passed")
+    page.goto("about:blank")
     browser.close()
-    server.shutdown()

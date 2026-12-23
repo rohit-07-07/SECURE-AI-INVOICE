@@ -24,10 +24,6 @@ jobs:
           python verify_https.py
           pip-audit -r requirements-dev.txt
       - run: python start.py
-      - name: Test against disposable database
-        run: |
-          docker compose --env-file .env.compose run --rm --no-deps init sh -c "pip install --user aiosmtpd==1.4.6 && python verify.py"
-          curl --fail --retry 15 --retry-connrefused http://localhost:8000/
       - name: Check clean and EICAR fixtures with the scanner
         run: |
           docker compose --env-file .env.compose run --rm --no-deps init sh -c 'python -c "import clamd,time
@@ -37,6 +33,10 @@ jobs:
                       break
               except Exception:
                   time.sleep(3)" && python security_checks.py'
+      - name: Test against disposable database
+        run: |
+          docker compose --env-file .env.compose run --rm --no-deps init sh -c "python verify.py"
+          curl --fail --retry 15 --retry-connrefused http://localhost:8000/
       - name: Passive ZAP baseline
         run: |
           mkdir reports

@@ -4,9 +4,24 @@ Folio is a local hiring-task demo built with React, Django, PostgreSQL, ClamAV a
 
 **Use synthetic documents only.** Images and prompts go to Google. Never use private invoices, real bank details or card numbers. The application cannot guarantee automatic redaction of arbitrary uploaded content. See [security](SECURITY.md), [evaluation](EVALUATION.md), [traceability](REQUIREMENTS_CHECKLIST.md) and [video script](DEMO.md).
 
+## Level 3 quick check
+
+Open two browser profiles. Sign in as **supplier** in one and **admin** in the other. Look for **Live updates** in the register. Expand **Invoice email** to see the company address. The example supplier maps to supplier@supplier.invalid. The normal web upload, extraction, matching and approval screens remain available.
+
+On an existing checkout install the current requirements into the project virtual environment, build React, apply migrations 0007 and 0008 with the migration identity and restart the application under ASGI. The provisioned Windows workspace already has these migrations. Keep ClamAV running for all mail and upload tests.
+
+```powershell
+.venv\Scripts\python resume_local.py
+.venv\Scripts\python manage.py mail_demo
+```
+
+The second command adds a signed synthetic invoice and a deliberately altered message to the current local demo. It opens a temporary loopback SMTP receiver, signs with a throwaway key and uses in-memory DNS records. No internet or Gemini calls are involved. Expect one uploaded document and two delivery results, Accepted and Flagged. Use `python run_browser.py --level3` instead for an isolated disposable test. In the local Compose stack the equivalent is `docker compose --env-file .env.compose exec web python manage.py mail_demo`.
+
+**Verify integrity** in the admin section checks every financial entry and displays the latest 100 verified entries. Each successful approval, destination operation and simulated payment writes a signed entry in the transaction that updates the business row. Prior Level 1 and 2 history is preserved in the existing audit log. The new ledger starts at activation. The browser includes the server-issued idempotency key with each export. Retrying that exact preview returns the same CSV without paying again.
+
 ## Start here
 
-The provisioned Windows workspace uses Python 3.13, Node 24, PostgreSQL on port 55439, a ClamAV daemon on 3310 and a separate preview server on 9010. Open [Folio](http://localhost:8000/) using localhost for the application. The preview server uses 127.0.0.1. After a reboot, resume the provisioned workspace from PowerShell with the following command.
+The provisioned Windows workspace uses Python 3.13, Node 24, PostgreSQL on port 55439, a ClamAV daemon on 3310 and a separate preview server on 9010. Open [Folio](http://localhost:8000/) using localhost for the application. The preview server uses 127.0.0.1. Uvicorn serves HTTP and WebSocket traffic on 8000. The inbound service listens locally on 8025. After a reboot, resume the provisioned workspace from PowerShell with the following command.
 
 ```powershell
 .venv\Scripts\python resume_local.py
@@ -54,6 +69,12 @@ docker compose --env-file .env.compose stop
 ```mermaid
 flowchart LR
   R[React browser] -->|POST JSON or multipart + CSRF| D[Django REST views]
+    R <-->|WebSocket status| S[ASGI session and RLS checks]
+    S --> P
+    E[Inbound SMTP] --> M[Registered sender and SPF DKIM DMARC]
+    M -->|Authenticated attachments| D
+    D --> J[Financial chain and export receipts]
+    J --> P
   D -->|opaque session and role| A[Account and session]
   D -->|transaction-local scope| P[(PostgreSQL RLS)]
   D -->|INSTREAM| C[ClamAV]
@@ -70,6 +91,13 @@ flowchart LR
 - Files are limited to 5 MB and five PDF pages. The scanner must report clean. PDFium and OpenCV decode and re-encode to JPEG for isolated display. Original active content is discarded. This sacrifices source-file archival fidelity. A 64-bit DCT perceptual hash compares first pages, which can overflag shared layouts. An equal total alone produces a visible advisory. Invoice-number matches, perceptually close images and historical price jumps still block approval. MATCH_PERCENT defaults to 2 and is bounded from 0 to 20. Historical price jumps use 20%.
 - An approved row, current revision, unchanged destination, fresh TOTP, row locks and a signed preview are required to simulate an export. Paid means the simulation file was created. It does not confirm settlement or schedule a real transfer.
 
+### Level 3 implementation
+
+- ledger/inbound.py uses SMTP envelope metadata and authenticates signed raw mail. Messages need an exact registered sender, one addressed recipient, aligned SPF and DKIM and a DMARC pass. Up to five attachments share the portal scanner, format validation, rasterizer, duplicate fingerprint and storage path. A failed check flags the delivery before attachment processing. Finance can inspect the last 30 results. Invalid attachments produce Rejected. Scanner downtime produces a temporary SMTP error.
+- ledger/journal.py uses per-company locks, an HMAC-SHA256 chain and a PostgreSQL trigger that maintains the head. The runtime role has no update or delete privilege on chain entries. Journal verification checks continuity and the stored head, including deletion of the tail.
+- ledger/operations.py binds each payment key to a signed five-minute preview, user and tenant. PostgreSQL locks and a unique receipt prevent duplicate exports. A competing batch sees the paid row and fails. An identical retry of a successful keyed request receives the recorded CSV during preview validity. Old clients without an explicit key retain replay rejection.
+- ledger/live.py checks origin and session, then compares RLS-filtered snapshots approximately once per second. Only ready and changed signals cross the WebSocket. React fetches data through the authorized API. The server rejects user-supplied subscription targets and stops updates when a session expires or is revoked. Manual refresh still works offline from WebSockets.
+
 ## Development and tests
 
 Use a virtual environment with requirements-dev.txt, npm ci and npm run build. Run commands below with the environment activated. Python verification creates a disposable test database using the bootstrap identity. Run only on a development cluster.
@@ -81,6 +109,7 @@ python validate_compose.py
 python verify_https.py
 python run_browser.py
 python layout_test.py
+python run_browser.py --level3
 python evaluate.py 30
 npm audit
 python -m pip_audit --local
@@ -98,4 +127,4 @@ For the optional S3 alternative, omit MEDIA_VOLUME and configure a private S3 bu
 
 ## Remaining work
 
-No public deployment, remote repository, reviewer invitation, hosted CI result or video recording exists. Compose validation and local certificate-verified preview checks passed. A Docker engine, real TLS proxy, external SMTP, remote PostgreSQL and S3 have not been exercised here. Move TOTP seeds to protected key storage, isolate document parsing in resource-limited workers, provision independent contact custody, add investigation and false-positive resolution, support supplier onboarding and live ERP imports, improve tax-rate handling and benchmark independently sourced scans and photographs. Add full email intake, a verifiable ledger and concurrency stress coverage only if expanding to Level 3.
+No public deployment, remote repository, reviewer invitation, hosted CI result or video recording exists. Compose validation and local certificate-verified preview checks passed. A Docker engine, real TLS proxy, external SMTP, remote PostgreSQL and S3 have not been exercised here. Move TOTP seeds to protected key storage, isolate document parsing in resource-limited workers, provision independent contact custody, add investigation and false-positive resolution, support supplier onboarding and live ERP imports, improve tax-rate handling and benchmark independently sourced scans and photographs. Before internet exposure, validate real mail routing and DNS, anchor financial heads outside PostgreSQL, and load-test the per-connection snapshot queries.

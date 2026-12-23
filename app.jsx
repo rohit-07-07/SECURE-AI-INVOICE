@@ -236,6 +236,46 @@ function App() {
   useEffect(() => {
     reload().catch(() => {});
   }, []);
+  const [live, setLive] = useState(false);
+  const [proof, setProof] = useState(null);
+  useEffect(() => {
+    setProof(null);
+    setEvents([]);
+    setIds(null);
+    setBatch(null);
+    select(null);
+    if (!workspace?.user) return;
+    let stopped = false,
+      socket,
+      timer;
+    const connect = () => {
+      if (stopped) return;
+      socket = new WebSocket(
+        (location.protocol === "https:" ? "wss://" : "ws://") +
+          location.host +
+          "/ws/status",
+      );
+      socket.onmessage = (event) => {
+        if (stopped) return;
+        setLive(true);
+
+        if (["changed", "ready"].includes(event.data))
+          reload().catch(() => setLive(false));
+      };
+      socket.onclose = (event) => {
+        if (stopped) return;
+        setLive(false);
+        if (event.code === 4401) reload().catch(() => setWorkspace(null));
+        timer = setTimeout(connect, 3500);
+      };
+    };
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      socket?.close();
+    };
+  }, [workspace?.user]);
   const row = workspace?.invoices.find((x) => x.id === selected);
   return (
     <main aria-busy={busy}>
@@ -324,6 +364,24 @@ function App() {
       ) : (
         <>
           <h1>Invoices</h1>
+          <details className="mail">
+            <summary>Invoice email · {workspace.inbox}</summary>
+            <p>
+              Send PDF, JPG or PNG attachments from{" "}
+              {workspace.sender || "a registered supplier address"}. The sender
+              must pass SPF, DKIM and DMARC.
+            </p>
+            {workspace.deliveries.map((mail, i) => (
+              <p key={i} className={mail.status === "Accepted" ? "" : "alert"}>
+                {mail.received} · {mail.supplier} · {mail.status} ·{" "}
+                {Object.entries(mail.checks)
+                  .map(
+                    ([k, v]) => k.toUpperCase() + " " + (v ? "pass" : "fail"),
+                  )
+                  .join(" / ")}
+              </p>
+            ))}
+          </details>
           <div className="metrics">
             {["Review", "Pending", "Approved", "Paid"].map((status) => (
               <div key={status}>
@@ -410,6 +468,7 @@ function App() {
                     run(async () => {
                       const result = await api("pay", {
                         token: batch.token,
+                        idempotency_key: batch.idempotency_key,
                         otp,
                       });
                       const a = document.createElement("a");
@@ -440,6 +499,9 @@ function App() {
           <section>
             <div className="bar">
               <h2>Invoice register</h2>
+              <small role="status">
+                {live ? "Live updates" : "Connecting…"}
+              </small>
               <button onClick={() => run(reload)}>Refresh</button>
             </div>
             <div className="columns">
@@ -578,6 +640,34 @@ function App() {
               >
                 View audit history
               </button>
+              <button
+                onClick={() =>
+                  run(async () => setProof(await api("integrity")))
+                }
+              >
+                Verify integrity
+              </button>
+              {proof && (
+                <div aria-live="polite">
+                  <p className={proof.valid ? "" : "alert"}>
+                    {proof.valid
+                      ? "Ledger verified · " + proof.checked + " entries"
+                      : "Integrity failure at entry " + proof.first_error}
+                  </p>
+                  {proof.entries.map((x) => (
+                    <details key={x.position}>
+                      <summary>
+                        #{x.position} · {x.event?.action} · {x.event?.actor}
+                      </summary>
+                      <p>
+                        {x.event?.at} · {x.event?.target}
+                      </p>
+                      <code>{JSON.stringify(x.event?.details)}</code>
+                      <p>{x.signature}</p>
+                    </details>
+                  ))}
+                </div>
+              )}
               {events.map((e) => (
                 <p key={e.id}>
                   {e.at} · {e.actor} · {e.action} · {e.target} · {e.result}

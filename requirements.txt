@@ -12,3 +12,9 @@ whitenoise==6.12.0
 numpy==2.5.5
 opencv-python-headless==5.1.0.95
 cryptography==51.0.1
+uvicorn==0.58.0
+websockets==17.4
+dkimpy==1.1.8
+pyspf==2.0.14
+dnspython==2.9.2
+aiosmtpd==1.4.6

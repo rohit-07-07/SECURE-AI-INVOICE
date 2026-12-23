@@ -46,6 +46,23 @@ TIME_ZONE = "Asia/Kolkata"
 def headers(next_handler):
     def middleware(request):
         response = next_handler(request)
+        # WhiteNoise streams synchronous files. Buffer only our two small, bounded bundles under ASGI.
+        if (
+            hasattr(request, "scope")
+            and request.path in ("/app.js", "/app.css")
+            and response.streaming
+            and not response.is_async
+            and int(response.get("Content-Length", "0")) <= 2_000_000
+        ):
+            from django.http import HttpResponse
+            from contextlib import closing
+
+            with closing(response) as stream:
+                response = HttpResponse(
+                    b"".join(stream.streaming_content),
+                    status=stream.status_code,
+                    headers=dict(stream.headers),
+                )
         response["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"
         )
@@ -54,6 +71,8 @@ def headers(next_handler):
             if not CSRF_COOKIE_SECURE
             else env.get("MEDIA_ORIGIN", chr(39) + "none" + chr(39))
         )
+        url = ("wss://" if CSRF_COOKIE_SECURE else "ws://") + request.get_host()
+        response["Content-Security-Policy"] += "; connect-src 'self' " + url
         response["Cache-Control"] = "no-store"
         return response
 

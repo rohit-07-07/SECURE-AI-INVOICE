@@ -7,7 +7,9 @@ from django.utils.timezone import now, localdate
 from django.http import JsonResponse
 from .models import Vendor, Invoice, Account
 from .documents import generate
-from . import contact
+from . import contact, journal
+from .models import PaymentReceipt
+import hashlib, uuid
 
 
 def require(condition):
@@ -38,6 +40,7 @@ def bank(user, d):
     v = Vendor.objects.select_for_update().get(
         company=user.company, supplier=d["supplier"]
     )
+    old_destination, old_pending = v.destination, v.pending
     if d["operation"] == "request":
         require(
             user.role == "supplier" and not v.pending and v.supplier == user.supplier
@@ -92,6 +95,15 @@ def bank(user, d):
             "sent_at",
             "attempts",
         ]
+    )
+    journal.append(
+        user,
+        "bank_" + d["operation"],
+        v.supplier,
+        before=old_destination,
+        after=v.destination,
+        requested=old_pending or v.pending,
+        verified=v.verified.isoformat() if v.verified else None,
     )
     return JsonResponse({"issues": bank_warning(v)})
 
@@ -257,6 +269,7 @@ def propose(user, rows, day):
             )
     require(items)
     payload = dict(company=user.company, actor=user.pk, day=day, items=items)
+    payload["idempotency_key"] = str(uuid.uuid4())
     return JsonResponse(dict(**payload, token=signing.dumps(payload, salt="batch")))
 
 
@@ -271,6 +284,19 @@ def pay(user, d):
         and payload["actor"] == user.pk
         and date.fromisoformat(payload["day"]) >= localdate()
     )
+    identifier = payload["idempotency_key"]
+    fingerprint = hashlib.sha256(d["token"].encode()).hexdigest()
+    explicit = d.get("idempotency_key")
+    require(explicit is None or explicit == identifier)
+    journal.lock("payment", user.company + ":" + identifier)
+    prior = PaymentReceipt.objects.filter(
+        company=user.company, identifier=identifier
+    ).first()
+    if prior:
+        require(
+            explicit and prior.actor == user.pk and prior.request_hash == fingerprint
+        )
+        return JsonResponse({"csv": prior.csv, "replayed": True})
     step = int(time.time() // 30)
     require(pyotp.TOTP(user.otp).verify(str(d["otp"]), for_time=step * 30))
     require(
@@ -304,4 +330,23 @@ def pay(user, d):
         row.version += 1
         row.save()
         output.append(",".join([key, destination, total, payload["day"]]))
-    return JsonResponse({"csv": "\n".join(output)})
+    csv = "\n".join(output)
+    PaymentReceipt.objects.create(
+        company=user.company,
+        identifier=identifier,
+        actor=user.pk,
+        request_hash=fingerprint,
+        csv=csv,
+    )
+    for key, version, supplier, destination, total in payload["items"]:
+        journal.append(
+            user,
+            "payment",
+            key,
+            batch=identifier,
+            supplier=supplier,
+            destination=destination,
+            total=total,
+            day=payload["day"],
+        )
+    return JsonResponse({"csv": csv, "replayed": False})

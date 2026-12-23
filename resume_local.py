@@ -43,5 +43,6 @@ if __name__ == "__main__":
     clam = Path(".services/clam/clamav-1.5.5.win.x64").resolve()
     start(3310, [str(clam / "clamd.exe"), "--config-file=" + str(clam / "clamd.conf")])
     start(9010, [sys.executable, "media_server.py"])
+    start(8025, [sys.executable, "manage.py", "inbound"])
     start(8000, [sys.executable, "serve.py"])
     print("http://localhost:8000/")

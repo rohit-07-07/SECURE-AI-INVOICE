@@ -25,10 +25,15 @@ def path(row, i):
     return settings.ROOT / ".services" / "bucket" / str(row.id) / str(i)
 
 
+from threading import Lock
+
+_pdf_lock = Lock()
+
+
 def render(raw):
     hidden = False
     if raw.startswith(b"%PDF-"):
-        with pdf.PdfDocument(raw) as doc:
+        with _pdf_lock, pdf.PdfDocument(raw) as doc:
             if not 1 <= len(doc) <= 5:
                 raise ValueError
             pages = []

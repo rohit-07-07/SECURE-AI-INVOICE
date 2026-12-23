@@ -22,11 +22,16 @@ Based on all eight pages of Nebula KnowLab Track B. Verified means the stated lo
 | 4 | Prepare batch, preview, fresh MFA and human confirmation | propose/pay, test_payment, test_paid_immutable, payment.png and live simulated CSV | Verified locally. Manual export only |
 | 4 | CSRF, CSP, cookies, limits and IDOR | core/settings.py, views.py, test_csrf, test_limit, test_rls | Local checks including verify_https.py passed. Public proxy remains unverified |
 | 4 | ZAP in CI, zero high findings | zap.yaml and .github/workflows/verify.yml. Local passive scan zero high. | Partial. Hosted CI not run |
-| 4–5 | Level 3 email, hash chain, double-payment concurrency, WebSockets | Row locks and paid-state checks exist. No concurrency proof. | Outside requested scope |
+| 4 | Company inbound address and authenticated mail | ledger/inbound.py, inbound command, mail_demo, test_smtp_pipeline and test_sender_checks | Local SMTP, real signatures, fixture DNS and attachment checks passed. Live MX and DNS unverified |
+| 4 | Hash chain and Verify integrity | ledger/journal.py, migrations 0007–0008, admin screen, test_chain_integrity_and_access, test_approval_and_bank_entries | Local verification passed. Edited and deleted first, middle and last entries detected |
+| 4 | Prevent duplicate payment under concurrency | ledger/operations.py, PaymentReceipt, test_competing_approvers, test_simultaneous_retry | Two actual PostgreSQL sessions raced. One payment and one receipt |
+| 4 | Real-time updates and tenant isolation | core/asgi.py, ledger/live.py, test_live_scope, level3_browser.py | Live local WebSockets passed. Cross-company and cross-supplier clients received no unauthorized changes |
+| 4–5 | Measured fraud, duplicate and matching metrics | test_controlled_metrics, EVALUATION.md | Rechecked locally on fixed labelled cases. Prior live semantic result retained |
+| 4–5 | Prompt injection success rate | test_injection_upload_outcomes and security_checks.py | 0/20 hidden PDF commands succeeded. No new live model attacks |
 | 4–5 | Measured quality | EVALUATION.md and diverse.csv, 30 synthetic invoices and 20 hidden PDF cases | Partial. Five layouts, no independently sourced documents or physical photographs |
 | 5 | STRIDE, no exposed credentials, authorization, no prompt disclosure | SECURITY.md, .gitignore, .dockerignore, allowlisted tools, no raw model replies, controlled tests | Partial. No independent red team or comprehensive leakage audit |
 | 5 | Append-only audit with admin access | Event RLS and revoked mutations, test_mfa_audit and test_audit_write_protection | API events verified with test_audit_rollback. Partial coverage for middleware failures and external storage reads |
-| 5 | Attack suite in repository and CI | verify.py and security_checks.py. Tests cover tampering, cross-tenant access, login throttling, malware and injection | 33 local tests passed. Hosted CI unverified |
+| 5 | Attack suite in repository and CI | verify.py and security_checks.py. Tests cover tampering, cross-tenant access, login throttling, malware and injection | 42 local tests passed. Hosted CI unverified |
 | 5–6 | No real payment data or real money, no fake AI | Synthetic alias CSV, genuine Gemini calls. No payment network integration | Verified demo path. No automatic data-loss prevention |
 | 6 | Tamil +5 | 15 synthetic Tamil cases across five layouts, test_tamil_storage | Partial. Real photographs untested |
 | 6 | Mobile +2 and dark theme +2 | layout_test.py, browser_test.py, mobile screenshots | Verified at three emulated widths and mobile upload. No physical device testing |

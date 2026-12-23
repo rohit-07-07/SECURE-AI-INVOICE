@@ -65,3 +65,44 @@ class Vendor(m.Model):
 
     class Meta:
         unique_together = [("company", "supplier")]
+
+
+class ChainEntry(m.Model):
+    company = m.TextField()
+    position = m.PositiveBigIntegerField()
+    event = m.JSONField()
+    previous = m.CharField(max_length=64)
+    signature = m.CharField(max_length=64)
+
+    class Meta:
+        unique_together = [("company", "position")]
+
+
+class ChainHead(m.Model):
+    company = m.TextField(primary_key=True)
+    position = m.PositiveBigIntegerField()
+    signature = m.CharField(max_length=64)
+
+
+class PaymentReceipt(m.Model):
+    company = m.TextField()
+    identifier = m.UUIDField()
+    actor = m.BigIntegerField()
+    request_hash = m.CharField(max_length=64)
+    csv = m.TextField()
+    created = m.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("company", "identifier")]
+
+
+class Delivery(m.Model):
+    company = m.TextField()
+    supplier = m.TextField()
+    message = m.CharField(max_length=64)
+    checks = m.JSONField()
+    status = m.TextField()
+    received = m.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("company", "message")]

@@ -1,4 +1,4 @@
-﻿"""Validate both Compose files using generated placeholders, with no daemon or deployment."""
+"""Validate both Compose files using generated placeholders, with no daemon or deployment."""
 
 import os, secrets, subprocess, shutil
 from pathlib import Path
@@ -9,8 +9,10 @@ env = {
     **os.environ,
     **{
         name: secrets.token_urlsafe(50)
-        for name in "SECRET_KEY PGPASSWORD POSTGRES_PASSWORD GEMINI_API_KEY MEDIA_DATA_KEY MEDIA_PRIVATE_KEY MEDIA_PUBLIC_KEY SMTP_PASSWORD".split()
+        for name in "LEDGER_KEY INBOUND_DOMAIN SUPPLIER_EMAILS SECRET_KEY PGPASSWORD POSTGRES_PASSWORD GEMINI_API_KEY MEDIA_DATA_KEY MEDIA_PRIVATE_KEY MEDIA_PUBLIC_KEY SMTP_PASSWORD".split()
     },
+    "INBOUND_DOMAIN": "mail.invalid",
+    "SUPPLIER_EMAILS": "{}",
     "PGHOST": "db.invalid",
     "PGDATABASE": "folio",
     "HOSTS": "app.invalid",

@@ -12,6 +12,9 @@ services:
     environment:
       HOSTS: ${HOSTS:?required}
       SECRET_KEY: ${SECRET_KEY:?required}
+      LEDGER_KEY: ${LEDGER_KEY:?required}
+      INBOUND_DOMAIN: ${INBOUND_DOMAIN:?required}
+      SUPPLIER_EMAILS: ${SUPPLIER_EMAILS:?required}
       LOCAL: '0'
       HSTS_SUBDOMAINS: ${HSTS_SUBDOMAINS:-0}
       HSTS_PRELOAD: ${HSTS_PRELOAD:-0}
@@ -40,6 +43,33 @@ services:
       scanner:
         condition: service_healthy
     expose: ["8000"]
+  inbound:
+    <<: *runtime
+    command: ["python","manage.py","inbound"]
+    environment:
+      LOCAL: '0'
+      SECRET_KEY: ${SECRET_KEY:?required}
+      HOSTS: ${HOSTS:?required}
+      INBOUND_DOMAIN: ${INBOUND_DOMAIN:?required}
+      SUPPLIER_EMAILS: ${SUPPLIER_EMAILS:?required}
+      INBOUND_LIVE_DNS: ${INBOUND_LIVE_DNS:-0}
+      INBOUND_BIND: 0.0.0.0
+      PGHOST: ${PGHOST:?required}
+      PGDATABASE: ${PGDATABASE:?required}
+      PGPORT: ${PGPORT:-5432}
+      PGPASSWORD: ${PGPASSWORD:?required}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /run/secrets/db-ca
+      CLAM_HOST: scanner
+      MEDIA_VOLUME: /app/.services
+      MEDIA_ORIGIN: ${MEDIA_ORIGIN:?required}
+      MEDIA_DATA_KEY: ${MEDIA_DATA_KEY:?required}
+    expose: ["8025"]
+    volumes: ["files:/app/.services"]
+    secrets: [db-ca]
+    depends_on:
+      scanner:
+        condition: service_healthy
   media:
     <<: *runtime
     environment:

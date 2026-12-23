@@ -10,9 +10,35 @@ import pyotp
 from .models import Account, Session, Invoice, Event
 from .finance import Bill, approve, validate
 from . import documents, operations as ops
-from .models import Vendor
+from .models import Vendor, ChainEntry, Delivery
+from . import journal
 
 dummy = make_password(secrets.token_urlsafe())
+
+
+def ingest(user, supplier, raw, source=None):
+    documents.scan(raw)
+    try:
+        pages, hidden = documents.render(raw)
+    except Exception:
+        raise ValueError
+    row = Invoice(
+        company=user.company,
+        supplier=supplier,
+        makers=[user.pk],
+        data={"pages": len(pages)},
+    )
+    if source:
+        row.data["delivery"] = source
+    from .imaging import fingerprint
+
+    row.data["hash"] = fingerprint(pages[0])
+    documents.store(row, pages)
+    if hidden:
+        row.status = "Hold"
+        row.issues = ["Possible embedded instructions. Refer to finance."]
+    row.save()
+    return row
 
 
 def index(request):
@@ -29,8 +55,8 @@ def digest(value):
 def scope(user):
     with connection.cursor() as cur:
         cur.execute(
-            "SELECT set_config('app.company',%s,true), set_config('app.role',%s,true), set_config('app.supplier',%s,true)",
-            [user.company, user.role, user.supplier],
+            "SELECT set_config('app.company',%s,true), set_config('app.role',%s,true), set_config('app.supplier',%s,true),set_config('app.actor',%s,true)",
+            [user.company, user.role, user.supplier, str(user.pk)],
         )
 
 
@@ -97,6 +123,7 @@ def api(request, action):
         "save",
         "approve",
         "audit",
+        "integrity",
         "copilot",
         "pay",
         "match",
@@ -217,11 +244,37 @@ def dispatch(r, action, d):
         result = ops.pay(user, d)
         r.target = digest(d["token"])
         return result
+    if action == "integrity":
+        require(user.role == "admin")
+        proof = journal.verify(user.company)
+        return JsonResponse(
+            dict(
+                **proof,
+                entries=list(
+                    ChainEntry.objects.filter(position__lte=proof["checked"])
+                    .order_by("-position")
+                    .values("position", "event", "signature")[:100]
+                ),
+            )
+        )
     if action == "list":
+        from .inbound import address, sender
+
         return JsonResponse(
             dict(
                 user=user.name,
                 company=user.company,
+                inbox=address(user.company),
+                sender=sender(user) if user.role == "supplier" else None,
+                deliveries=(
+                    list(
+                        Delivery.objects.order_by("-received").values(
+                            "received", "status", "supplier", "checks"
+                        )[:30]
+                    )
+                    if user.role in ("admin", "clerk")
+                    else []
+                ),
                 role=user.role,
                 vendors=list(
                     Vendor.objects.values(
@@ -258,26 +311,8 @@ def dispatch(r, action, d):
         if not file or file.size > 5000000:
             raise ValueError
         raw = file.read()
-        documents.scan(raw)
-        try:
-            pages, hidden = documents.render(raw)
-        except Exception:
-            raise ValueError
-        row = Invoice(
-            company=user.company,
-            supplier=supplier,
-            makers=[user.pk],
-            data={"pages": len(pages)},
-        )
+        row = ingest(user, supplier, raw)
         r.target = str(row.id)
-        from .imaging import fingerprint
-
-        row.data["hash"] = fingerprint(pages[0])
-        documents.store(row, pages)
-        if hidden:
-            row.status = "Hold"
-            row.issues = ["Possible embedded instructions. Refer to finance."]
-        row.save()
         return JsonResponse({"id": row.id})
     if action == "copilot":
         r.tool, args = documents.choose(str(d.get("message", ""))[:500])
@@ -313,6 +348,16 @@ def dispatch(r, action, d):
     elif action == "approve":
         require(not ops.vendor_for(row, True).pending and not ops.fraud(row))
         approve(row, user)
+        journal.append(
+            user,
+            "approval",
+            row.pk,
+            version=row.version,
+            status=row.status,
+            supplier=row.supplier,
+            total=row.data["bill"]["total"],
+            approvers=row.approvals,
+        )
     elif action in ("copilot", "save"):
         require(user.role in ("clerk", "supplier", "approver", "admin"))
         if action == "copilot":

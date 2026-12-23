@@ -360,3 +360,32 @@ progress {
     margin: 12px 0 0;
   }
 }
+
+.mail {
+  overflow-wrap: anywhere;
+  margin: 12px 0 18px;
+  padding: 14px 0;
+  color: var(--muted);
+}
+summary {
+  cursor: pointer;
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+summary:focus-visible {
+  outline: 3px solid #3899e8;
+}
+details code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.bar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.bar small {
+  margin-left: auto;
+}

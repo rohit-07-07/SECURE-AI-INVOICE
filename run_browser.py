@@ -27,7 +27,10 @@ with psycopg.connect(
 ) as db:
     db.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
     try:
-        for script in ["bootstrap.py", "demo.py", "browser_test.py"]:
+        browser_script = (
+            "level3_browser.py" if "--level3" in sys.argv else "browser_test.py"
+        )
+        for script in ["bootstrap.py", "demo.py", browser_script]:
             subprocess.run([sys.executable, script], check=True, env=env)
     finally:
         db.execute(

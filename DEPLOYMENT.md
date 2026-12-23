@@ -1,4 +1,4 @@
-﻿# Release and deployment guide
+# Release and deployment guide
 
 The verified system is local. No paid service, cloud resource, live DNS name or remote repository has been created. Use synthetic data for every environment. Keep the provisioned local folder separate from clean deployment checkouts.
 
@@ -25,3 +25,11 @@ Use compose.production.yaml with a dedicated, private PostgreSQL instance, ClamA
 ## Verification boundary
 
 The optional S3 adapter was retained. The tested production path uses the encrypted volume. A physical phone camera, managed object store, externally delivered email, remote PostgreSQL, Docker engine, hosted CI and a public HTTPS reverse proxy were outside the local tests. An authorized operator must verify those services before claiming a live deployment.
+
+## Level 3 rollout
+
+Apply 0007 and 0008 as the migration owner before starting ASGI and the inbound worker. Save a strong independent LEDGER_KEY for the web service in protected secret storage. Local development falls back to SECRET_KEY. Keep SECRET_KEY identical across workers because company addresses depend on it. Plan address changes before rotating it.
+
+Configure INBOUND_DOMAIN and SUPPLIER_EMAILS on both workers. The latter is a JSON object such as {"supplier":"billing@example.invalid"}. Replace the examples with verified addresses for an authorized rollout. Port 8025 is internal in production. Arrange TLS, source-preserving delivery, DNS resolver controls and abuse limits before configuring MX. Enable INBOUND_LIVE_DNS=1 only for approved DNS checks. Without DNS evidence the normal listener flags mail. Outbound verification mail is configured separately.
+
+Use the supplied nginx WebSocket upgrade configuration for /ws/status with the original host and HTTPS origin. Check reconnects, session revocation and tenant isolation through the actual TLS endpoint. Public delivery, TLS proxy behavior and container startup still need environment testing.

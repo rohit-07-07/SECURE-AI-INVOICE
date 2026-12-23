@@ -1,6 +1,14 @@
-from wsgiref.simple_server import make_server, ServerHandler
+﻿import uvicorn
 
-ServerHandler.server_software = None
-from core.wsgi import application
-
-make_server("127.0.0.1", 8000, application).serve_forever()
+if __name__ == "__main__":
+    uvicorn.run(
+        "core.asgi:application",
+        host="127.0.0.1",
+        port=8000,
+        ws="websockets-sansio",
+        lifespan="off",
+        server_header=False,
+        access_log=False,
+        proxy_headers=False,
+        ws_max_size=1024,
+    )

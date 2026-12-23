@@ -9,6 +9,9 @@ x-api: &api
     PGSSLMODE: disable
     CLAM_HOST: scanner
     HOSTS: localhost,127.0.0.1,web
+    INBOUND_DOMAIN: ${INBOUND_DOMAIN:-mail.invalid}
+    SUPPLIER_EMAILS: ${SUPPLIER_EMAILS:-}
+    INBOUND_BIND: 0.0.0.0
   volumes:
     - files:/app/.services
 services:
@@ -38,6 +41,15 @@ services:
     depends_on:
       db:
         condition: service_healthy
+  inbound:
+    <<: *api
+    command: ["python","manage.py","inbound"]
+    ports: ["127.0.0.1:8025:8025"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+      scanner:
+        condition: service_started
   media:
     <<: *api
     command: ["gunicorn","--bind=0.0.0.0:9010","media_server:application"]
