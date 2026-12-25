@@ -1,10 +1,10 @@
 # Evaluation · 25 December 2026
 
-The 23 December run used local PostgreSQL, ClamAV, Edge, SMTP and WebSockets. No hosted AI, public DNS queries for mail, external delivery or paid services were used. The live Gemini measurements below were recorded on 22 December with Gemini 3.1 Flash-Lite. The CSV counts were recomputed offline, not regenerated. Hosted CI passed for commit 2f466b0 on 25 December. The changes made after it were tested locally on 25 December with no hosted AI, and hosted CI has not run on them. Public deployment is unverified.
+The 23 December run used local PostgreSQL, ClamAV, Edge, SMTP and WebSockets. No hosted AI, public DNS queries for mail, external delivery or paid services were used. The live Gemini measurements below were recorded on 22 December with Gemini 3.1 Flash-Lite. The CSV counts were recomputed offline, not regenerated. [Hosted CI](https://github.com/rohit-07-07/SECURE-AI-INVOICE/actions/runs/51814258231) passed for commit b5c0865 on 25 December. Neither it nor the local run that day used the live model. Public deployment is unverified.
 
 | Measure | Observed result | Evidence and scope |
 | --- | --- | --- |
-| Django tests | 68 passed | ledger/tests.py 33, test_level3.py 9, test_controls.py 23 and test_benchmark.py 3. Disposable PostgreSQL, SET LOCAL ROLE invoice_app for application tests. The 25 December run used a stand-in for the ClamAV daemon. The hosted run of commit 2f466b0 used real ClamAV. |
+| Django tests | 68 passed | ledger/tests.py 33, test_level3.py 9, test_controls.py 23 and test_benchmark.py 3. Disposable PostgreSQL, SET LOCAL ROLE invoice_app for application tests. The local run on 25 December used a stand-in for the ClamAV daemon. Hosted CI ran the suite and the EICAR check with real ClamAV for commit b5c0865. |
 | Level 3 browser | Passed | python run_browser.py --level3. Four browser profiles observed accepted and flagged mail, isolated live updates, a signed preview, an admin bank-change event and successful integrity verification. |
 | SMTP authentication | Passed | A real loopback SMTP listener, temporary DKIM key and fixture DNS. Tested missing SPF, DKIM and DMARC records, altered signed mail with forged authentication headers, invalid file contents, wrong company and duplicate delivery. |
 | Hash chain | 9 / 9 changes detected | Edited event content, edited primary key and deleted row at each of three positions. The runtime role was also denied deletion. |
@@ -22,7 +22,7 @@ The 23 December run used local PostgreSQL, ClamAV, Edge, SMTP and WebSockets. No
 | Malware | Clean control accepted, EICAR test file rejected | Real local ClamAV with downloaded signatures |
 | Layout | Six width/theme combinations passed on 23 December. The new clerk and admin panels passed at 360, 768 and 1440 pixels | layout_test.py and browser_test.py check horizontal overflow and persisted theme. No physical device or screen-reader testing. |
 | ZAP passive | 0 high, 0 medium, 0 low, 2 informational | ZAP 2.17.1, zap.yaml on /, /app.js, /app.css, GET /api/list (405), POST /api/login and POST /api/pay without CSRF (403). The two informational alerts were Modern Web Application and Session Management Response Identified. No authenticated scan. See SECURITY.md. |
-| Dependencies | npm audit reported no known vulnerabilities on 25 December. No new packages were added. | pip-audit runs in CI and passed for commit 2f466b0. |
+| Dependencies | npm audit reported no known vulnerabilities on 25 December. No new packages were added. | pip-audit and npm audit also passed in hosted CI for commit b5c0865. |
 
 ## Additional local verification
 

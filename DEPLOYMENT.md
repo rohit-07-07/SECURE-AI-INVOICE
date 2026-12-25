@@ -7,7 +7,7 @@ The verified system is local. No paid service, cloud resource or live DNS name h
 1. Use Python 3.13, Node 24 and Docker Engine with Compose. Create an isolated virtual environment, install requirements-dev.txt, run npm ci and npm run build. Use python validate_compose.py for local and production configuration checks. This accepts the official Windows standalone binary at .services/docker-compose.exe or Docker Compose on PATH. It uses random placeholders. Never share expanded configuration output.
 2. Run python verify_https.py. The script generates a temporary certificate and key material, validates the certificate in a real loopback HTTPS exchange and checks Django production settings. HSTS subdomain coverage and preload are enabled only for this isolated test. Both default off for real sites. Enable them only after confirming control and HTTPS support for all descendants. No preload registration is performed.
 3. For a private Docker demo, create .env containing the free-tier Gemini key, then run python start.py. The local web and preview ports must be free. Confirm database and scanner health, sign in and repeat the scenarios in DEMO.md. Compose validation cannot verify image builds, readiness, mounts or networking. Run these checks on a Docker host before submission.
-4. Push and pull-request CI installs dependencies, builds React, runs audits, checks Compose, verifies HTTPS, starts a disposable stack, executes the PostgreSQL suite, ClamAV controls and ZAP baseline, and fails on any high alert. A manual workflow dispatch also packages an image and digest for review. No registry push or deployment step is automatic. Live Gemini tests use the private local runner. Hosted CI passed for commit 2f466b0.
+4. Push and pull-request CI installs dependencies, builds React, runs audits, checks Compose, verifies HTTPS, starts a disposable stack, executes the PostgreSQL suite, ClamAV controls and ZAP baseline, and fails on any high alert. A manual workflow dispatch also packages an image and digest for review. No registry push or deployment step is automatic. Live Gemini tests use the private local runner. Hosted CI passed for commit b5c0865.
 
 ## Staging topology
 
@@ -24,7 +24,7 @@ Use compose.production.yaml with a dedicated, private PostgreSQL instance, ClamA
 
 ## Verification boundary
 
-The optional S3 adapter was retained. The tested production path uses the encrypted volume. A physical phone camera, managed object store, externally delivered email, remote PostgreSQL, Docker engine, hosted CI and a public HTTPS reverse proxy were outside the local tests. An authorized operator must verify those services before claiming a live deployment.
+The optional S3 adapter was retained. The tested production path uses the encrypted volume. A physical phone camera, managed object store, externally delivered email, remote PostgreSQL and a public HTTPS reverse proxy have not been tested. Docker startup is covered by hosted CI only. An authorized operator must verify those services before claiming a live deployment.
 
 ## Supplier registry rollout
 
