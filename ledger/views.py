@@ -8,12 +8,13 @@ from django.utils.timezone import now
 from django.contrib.auth.hashers import check_password, make_password
 import pyotp
 from .models import Account, Session, Invoice, Event
-from .finance import Bill, approve, validate
-from . import documents, operations as ops
+from .finance import Bill, approve
+from . import documents, operations as ops, registry
 from .models import Vendor, ChainEntry, Delivery
 from . import journal
 
 dummy = make_password(secrets.token_urlsafe())
+LIMITED = {"copilot", "bank", "pay", "match", "upload", "enrol", "order", "receipt"}
 
 
 def ingest(user, supplier, raw, source=None):
@@ -36,7 +37,10 @@ def ingest(user, supplier, raw, source=None):
     documents.store(row, pages)
     if hidden:
         row.status = "Hold"
-        row.issues = ["Possible embedded instructions. Refer to finance."]
+        row.data["hold"] = "instructions"
+        row.issues = [
+            "Possible embedded or invisible instructions. A finance admin must review this file."
+        ]
     row.save()
     return row
 
@@ -74,12 +78,19 @@ def audit(user, action, target, result):
         )
 
 
-def limit(key, count):
+def client_ip(request):
+    """The proxy overwrites this header. It is ignored without TRUST_PROXY=1."""
+    if settings.TRUST_PROXY:
+        return request.META.get("HTTP_X_FORWARDED_FOR", "").split(",")[-1].strip()
+    return request.META["REMOTE_ADDR"]
+
+
+def limit(key, count, window=60):
     with connection.cursor() as cur:
         cur.execute(
             """INSERT INTO ledger_counter(key,hits) VALUES(%s,1)
           ON CONFLICT(key) DO UPDATE SET hits=ledger_counter.hits+1 RETURNING hits""",
-            [digest(key + str(int(time.time() // 60)))],
+            [digest(f"{key}:{int(time.time() // window)}")],
         )
         return cur.fetchone()[0] > count
 
@@ -128,6 +139,10 @@ def api(request, action):
         "pay",
         "match",
         "bank",
+        "resolve",
+        "enrol",
+        "order",
+        "receipt",
     }:
         return HttpResponse(status=404)
     if request.method != "POST":
@@ -143,16 +158,26 @@ def api(request, action):
         )
         if not isinstance(data, dict):
             raise ValueError
-        if action in ("copilot", "bank", "pay", "match", "upload") and limit(
-            "sensitive" + digest(request.COOKIES.get("access", "")), 12
+        # Count per person. A refreshed session must not reset the allowance.
+        person = (
+            Session.objects.filter(
+                access=digest(request.COOKIES.get("access", "")), expires__gt=now()
+            )
+            .values_list("user_id", flat=True)
+            .first()
+        )
+        person = f"person{person}" if person else "guest" + client_ip(request)
+        if (action in LIMITED and limit("sensitive" + person, 12)) or (
+            action in ("pay", "enrol") and limit("code" + person, 10, 900)
         ):
             response = JsonResponse({"error": "Try again in a minute"}, status=429)
         else:
             with transaction.atomic():
                 response = dispatch(request, action, data)
-    except PermissionError:
+    except PermissionError as error:
+        reason = str(error) if isinstance(error, ops.Refused) else ""
         response = JsonResponse(
-            {"error": "Access denied or verification failed"}, status=403
+            {"error": reason or "Access denied or verification failed"}, status=403
         )
     except (ValueError, TypeError, KeyError, Invoice.DoesNotExist, Vendor.DoesNotExist):
         response = JsonResponse(
@@ -185,7 +210,7 @@ def dispatch(r, action, d):
             raise ValueError
         name = str(d.get("name", ""))[:80]
         r.actor = user = Account.objects.filter(name=name).first()
-        if limit("ip" + r.META["REMOTE_ADDR"], 25) or limit("user" + name, 6):
+        if limit("ip" + client_ip(r), 25) or limit("user" + name, 6):
             return JsonResponse({"error": "Try again in a minute"}, status=429)
         valid = check_password(d.get("password", ""), user.password if user else dummy)
         if valid and user and user.role in ("approver", "admin"):
@@ -244,6 +269,9 @@ def dispatch(r, action, d):
         result = ops.pay(user, d)
         r.target = digest(d["token"])
         return result
+    if action in ("enrol", "order", "receipt"):
+        r.target = str(d.get("name") or d.get("order") or d.get("supplier") or "")[:80]
+        return getattr(registry, action)(user, d)
     if action == "integrity":
         require(user.role == "admin")
         proof = journal.verify(user.company)
@@ -260,6 +288,13 @@ def dispatch(r, action, d):
     if action == "list":
         from .inbound import address, sender
 
+        staff = user.role != "supplier"
+        invoices = list(Invoice.objects.order_by("-created").values())
+        if not staff:
+            # Suppliers see outcomes, not the finance team's internal notes.
+            for item in invoices:
+                for key in ("cleared", "released", "po_waiver"):
+                    item["data"].pop(key, None)
         return JsonResponse(
             dict(
                 user=user.name,
@@ -278,10 +313,25 @@ def dispatch(r, action, d):
                 role=user.role,
                 vendors=list(
                     Vendor.objects.values(
-                        "supplier", "city", "pending", "destination", "verified"
+                        "supplier",
+                        "city",
+                        "pending",
+                        "destination",
+                        "verified",
+                        "gstin",
+                        *(("aliases", "orders") if staff else ()),
                     )
                 ),
-                invoices=list(Invoice.objects.order_by("-created").values()),
+                invoices=invoices,
+                people=(
+                    list(
+                        Account.objects.filter(company=user.company)
+                        .order_by("role", "name")
+                        .values("name", "role", "supplier")
+                    )
+                    if user.role == "admin"
+                    else []
+                ),
                 suppliers=(
                     list(
                         Account.objects.filter(
@@ -315,7 +365,15 @@ def dispatch(r, action, d):
         r.target = str(row.id)
         return JsonResponse({"id": row.id})
     if action == "copilot":
-        r.tool, args = documents.choose(str(d.get("message", ""))[:500])
+        r.tool, args = documents.choose(
+            str(d.get("message", ""))[:500], bool(d.get("id"))
+        )
+        if r.tool == "no_tool":
+            return JsonResponse(
+                {
+                    "answer": "I can read an invoice, explain its flags, match it to an order, filter the register or prepare a payment batch."
+                }
+            )
         if r.tool == "filter_invoices":
             return JsonResponse({"ids": [x.pk for x in ops.select_rows(args)]})
         if r.tool == "prepare_batch":
@@ -324,6 +382,10 @@ def dispatch(r, action, d):
             )
         if r.tool == "match_order":
             action = "match"
+            d = dict(d, order=args.get("order") or d.get("order", ""))
+        if not d.get("id"):
+            found = ops.find_row(args, r.tool != "show_checks")
+            d = dict(d, id=str(found.pk), version=found.version)
     r.target = str(uuid.UUID(str(d.get("id"))))
     row = Invoice.objects.select_for_update().get(pk=r.target)
     if action == "preview":
@@ -335,18 +397,32 @@ def dispatch(r, action, d):
             and row.status in ("Pending", "Review")
             and "bill" in row.data
         )
-        issues = ops.match(row, str(d.get("order", "")))
+        row.data.pop("po_waiver", None)
+        ops.match(row, str(d.get("order") or ""))
         row.makers = list(set(row.makers + [user.pk]))
-        row.issues = (
-            validate(Bill.model_validate(row.data["bill"]), user.state)
-            + ops.fraud(row)
-            + issues
-        )
-        row.approvals = []
-        if row.issues:
-            row.status = "Review"
+        ops.refresh(row, user.state)
+    elif action == "resolve":
+        ops.resolve(user, row, d)
     elif action == "approve":
-        require(not ops.vendor_for(row, True).pending and not ops.fraud(row))
+        require(user.role == "approver" and user.pk not in row.makers)
+        # The vendor lock also serialises approvals that draw on the same order.
+        ops.require(
+            not ops.vendor_for(row, True).pending,
+            "Approvals are blocked while a destination change is in progress",
+        )
+        require(row.status == "Pending")
+        found = ops.assess(row, user.state)
+        if found:
+            # New evidence appeared after submission. Send it back instead of approving.
+            row.issues, row.status, row.approvals = found, "Review", []
+            row.data["submitted"] = True
+            row.version += 1
+            row.save()
+            return JsonResponse({"answer": "Review", "id": row.pk})
+        ops.require(
+            ops.order_ready(row),
+            "Match this invoice to a purchase order first, or ask a finance admin for a waiver",
+        )
         approve(row, user)
         journal.append(
             user,
@@ -368,7 +444,8 @@ def dispatch(r, action, d):
                         "answer": " · ".join(
                             row.issues + row.data.get("advisories", []) + warnings
                         )
-                        or "No recorded issues. Status is " + row.status
+                        or "No recorded issues. Status is " + row.status,
+                        "id": row.pk,
                     }
                 )
         require(
@@ -380,44 +457,57 @@ def dispatch(r, action, d):
             if order:
                 row.data["match"]["issues"] = ["Repeat matching after extraction"]
             reading = documents.extract(row)
-            if (
-                reading.suspicious
-                or reading.destination == "UNVERIFIED"
-                or (
-                    reading.destination != "ABSENT"
-                    and reading.destination != ops.vendor_for(row).destination
-                )
-            ):
-                row.status = "Hold"
-                row.issues = [
-                    (
-                        "Suspicious instructions. Human investigation required."
-                        if reading.suspicious
-                        else "Unverified payment destination differs from registered supplier. Use callback verification."
-                    )
-                ]
+            # An admin release covers this file only and only the kind they reviewed.
+            released = {x["kind"] for x in row.data.get("released", [])}
+            suspicious = reading.suspicious or documents.commands(
+                "\n".join(documents.strings(reading.bill.model_dump()))
+            )
+            if suspicious and "instructions" not in released:
+                row.status, row.data["hold"] = "Hold", "instructions"
+                row.issues = ["Suspicious instructions. Human investigation required."]
             else:
                 row.data.update(reading.model_dump())
-                row.status = "Review"
-                row.issues = validate(reading.bill, user.state) + ops.fraud(row)
+                row.data["reading"] = row.data["bill"]
+                row.status, row.data["submitted"] = "Review", False
+                row.data.pop("po_waiver", None)
                 if order:
-                    row.issues += ops.match(row, order)
+                    ops.match(row, order)
+                ops.refresh(row, user.state)
+                if (
+                    reading.destination
+                    not in ("ABSENT", ops.vendor_for(row).destination)
+                    and "destination" not in released
+                ):
+                    row.status, row.data["hold"] = "Hold", "destination"
+                    row.issues = [
+                        "Unverified payment destination differs from registered supplier. Use callback verification.",
+                        *row.issues,
+                    ]
         else:
             require("bill" in row.data)
             bill = Bill.model_validate(d.get("bill"))
+            if bill.model_dump() != row.data["bill"]:
+                row.data.pop("po_waiver", None)
+            before = [x["description"] for x in row.data["bill"]["lines"]]
             row.data["bill"] = bill.model_dump()
             row.data["due"] = (
                 ops.date.fromisoformat(d["due"]).isoformat() if d.get("due") else None
             )
             ops.vendor_for(row, True)
-            row.issues = validate(bill, user.state) + ops.fraud(row)
-            if order:
-                row.issues += ops.match(row, order)
-            row.status = "Review" if row.issues else "Pending"
+            row.data["submitted"] = True
+            # Keep a valid product mapping unless a description changed. Quantities and
+            # prices are always compared again below, without another model call.
+            if order and (
+                not row.data["match"]["mapping"]
+                or before != [x.description for x in bill.lines]
+            ):
+                # Saving must work while the model is unavailable.
+                ops.match(row, order, ask=False)
+            ops.refresh(row, user.state)
         row.approvals = []
         row.makers = list(set(row.makers + [user.pk]))
     else:
         raise PermissionError
     row.version += 1
     row.save()
-    return JsonResponse({"answer": row.status})
+    return JsonResponse({"answer": row.status, "id": row.pk})

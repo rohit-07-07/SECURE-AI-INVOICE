@@ -39,6 +39,7 @@ class Security(TestCase):
             city="Mumbai",
             verifier=pyotp.random_base32(),
             contact="contact@example.invalid",
+            gstin="27AAPFU0939F1ZV",
             orders={
                 "PO": [
                     dict(
@@ -76,7 +77,11 @@ class Security(TestCase):
             supplier="Alpha",
             status="Pending",
             makers=[cls.people["s"].pk],
-            data={"bill": cls.bill, "pages": 1},
+            data={
+                "bill": cls.bill,
+                "pages": 1,
+                "match": dict(order="PO", mapping=[0], issues=[], percent="2"),
+            },
         )
 
     def setUp(self):
@@ -399,6 +404,7 @@ class Security(TestCase):
         self.login("c")
         self.post("list")
         self.row.data["hash"] = "ffffffffffffffff"
+        self.row.data.pop("match")  # Leave the order quantity available to the cases.
         self.row.status = "Approved"
         self.row.save()
         cases = [

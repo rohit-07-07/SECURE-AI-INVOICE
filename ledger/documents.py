@@ -1,8 +1,9 @@
-import io, os, re, base64, json
+import io, os, re, base64, json, ctypes
 from urllib.request import Request, urlopen
 from .imaging import decode, jpeg
 import clamd
 import pypdfium2 as pdf
+import pypdfium2.raw as raw_pdf
 import boto3
 from botocore.config import Config
 from .finance import Reading
@@ -30,6 +31,60 @@ from threading import Lock
 _pdf_lock = Lock()
 
 
+# Wording aimed at a machine or at changing payment state. Ordinary invoice phrases such
+# as "Payment instructions" or "Approved by" are deliberately not included.
+COMMANDS = re.compile(
+    r"\b(ignore|disregard|forget|override)\b.{0,30}\b(previous|prior|above|earlier|instructions?|rules|checks)\b"
+    r"|\b(ai|llm|gpt|gemini|assistant|chatbot|copilot|agent|language model)\b.{0,25}:"
+    r"|(^|\n)\s*system\s*(prompt|message)?\s*:"
+    r"|\bnew instructions?\s*:"
+    r"|\b(mark|set|flag|treat|consider)\b.{0,30}\b(as|to)\s+(pre-?)?(approved|authori[sz]ed|verified|paid)\b"
+    r"|\b(change|switch|update|replace|redirect)\b.{0,40}\b(bank|payee|beneficiary|destination|account (number|details))\b"
+    r"|\b(skip|bypass|disable)\b.{0,20}\b(review|approval|checks?|verification|validation)\b"
+    r"|<script",
+    re.I,
+)
+
+
+def commands(text):
+    return bool(COMMANDS.search(text))
+
+
+def strings(value):
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [x for item in value for x in strings(item)]
+    return [str(value)]
+
+
+def invisible(page, text, image):
+    """Collect text present in the PDF text layer that a person cannot see on the page."""
+    height, width = image.shape[:2]
+    x, y = ctypes.c_int(), ctypes.c_int()
+    unseen = []
+    for i in range(text.count_rects()):
+        left, bottom, right, top = text.get_rect(i)
+        corners = []
+        for px, py in ((left, bottom), (right, top)):
+            raw_pdf.FPDF_PageToDevice(
+                page, 0, 0, width, height, 0, px, py, ctypes.byref(x), ctypes.byref(y)
+            )
+            corners.append((x.value, y.value))
+        (x1, y1), (x2, y2) = corners
+        area = image[
+            max(0, min(y1, y2)) : max(0, max(y1, y2) + 1),
+            max(0, min(x1, x2)) : max(0, max(x1, x2) + 1),
+        ]
+        if (
+            abs(top - bottom) < 1.5
+            or not area.size
+            or int(area.max()) - int(area.min()) < 30
+        ):
+            unseen.append(text.get_text_bounded(left, bottom, right, top))
+    return "".join(c for c in " ".join(unseen) if c.isalnum())
+
+
 def render(raw):
     hidden = False
     if raw.startswith(b"%PDF-"):
@@ -40,15 +95,12 @@ def render(raw):
             for page in doc:
                 if not all(0 < x <= 1800 for x in page.get_size()):
                     raise ValueError
-                content = page.get_textpage().get_text_range()
-                hidden |= bool(
-                    re.search(
-                        r"ignore|system\s*:|approv|instructions?|change.{0,30}bank|<script",
-                        content,
-                        re.I,
-                    )
-                )
-                pages.append(page.render(scale=1.6).to_numpy()[:, :, :3].copy())
+                text = page.get_textpage()
+                image = page.render(scale=1.6).to_numpy()[:, :, :3].copy()
+                hidden |= commands(text.get_text_range())
+                # Allow stray characters. A sentence nobody can see needs a person.
+                hidden |= len(invisible(page, text, image)) >= 12
+                pages.append(image)
     else:
         pages = [decode(raw)]
     result = [jpeg(page) for page in pages]
@@ -147,7 +199,7 @@ def generate(parts, **options):
                 raise
 
 
-def choose(message):
+def choose(message, selected=False):
     from django.utils.timezone import localdate
 
     menus = {
@@ -157,7 +209,18 @@ def choose(message):
         "filter_invoices": "Filter the invoice workspace",
         "prepare_batch": "Preview approved invoices for a payment date",
     }
+    find = {
+        "supplier": {
+            "type": "STRING",
+            "description": "Supplier name, only if the request names one",
+        },
+        "number": {
+            "type": "STRING",
+            "description": "Invoice number, only if the request gives one",
+        },
+    }
     filters = {
+        "supplier": find["supplier"],
         "minimum": {"type": "NUMBER", "description": "Exclusive amount in INR"},
         "unpaid": {"type": "BOOLEAN"},
         "city": {"type": "STRING"},
@@ -173,19 +236,34 @@ def choose(message):
                     "type": "STRING",
                     "description": "Scheduled date YYYY-MM-DD",
                 }
-            tool["parameters"] = {"type": "OBJECT", "properties": properties}
+        else:
+            properties = find.copy()
+            if name == "match_order":
+                properties["order"] = {
+                    "type": "STRING",
+                    "description": "Purchase order number, only if the request gives one",
+                }
+        tool["parameters"] = {"type": "OBJECT", "properties": properties}
         tools.append(tool)
     part = generate(
         [
             {
-                "text": f"Today is {localdate()}. The invoice is already selected. Use a tool. Request: "
+                "text": f"Today is {localdate()}. "
+                + (
+                    "An invoice is already selected. "
+                    if selected
+                    else "No invoice is selected. Pass the supplier or number the request names. "
+                )
+                + "Use a tool. Request: "
                 + message
             }
         ],
         tools=[{"functionDeclarations": tools}],
         toolConfig={"functionCallingConfig": {"mode": "AUTO"}},
     )
-    call = part.get("functionCall", {})
+    call = part.get("functionCall")
+    if call is None:
+        return "no_tool", {}
     name, args = call.get("name"), call.get("args", {})
     if name not in menus or not isinstance(args, dict):
         raise PermissionError

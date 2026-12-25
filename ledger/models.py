@@ -52,6 +52,8 @@ class Vendor(m.Model):
     company = m.TextField()
     supplier = m.TextField()
     city = m.TextField()
+    gstin = m.CharField(max_length=15, blank=True)
+    aliases = m.JSONField(default=list)
     destination = m.TextField(default="SIM-PRIMARY")
     pending = m.TextField(blank=True)
     verified = m.DateTimeField(null=True)

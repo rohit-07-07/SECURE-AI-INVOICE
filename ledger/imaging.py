@@ -40,10 +40,36 @@ def jpeg(image, width=1900, height=2300, quality=92):
 
 
 def fingerprint(raw):
+    """1024-bit DCT hash of the printed ink, trimmed to the content area.
+
+    A coarse whole-page hash sees every invoice on one template as identical.
+    Thresholding the ink and keeping 32x32 frequencies separates different text
+    while staying stable under noise, dimming and small shifts.
+    """
     gray = cv2.cvtColor(decode(raw), cv2.COLOR_BGR2GRAY)
-    grid = cv2.resize(gray, (32, 32), interpolation=cv2.INTER_AREA)
-    spectrum = cv2.dct(grid.astype(np.float64))[:8, :8]
-    # Restore unnormalised DCT-II weights for compatibility with earlier hashes.
-    spectrum[0, :] *= np.sqrt(2)
-    spectrum[:, 0] *= np.sqrt(2)
+    ink = cv2.medianBlur(
+        cv2.adaptiveThreshold(
+            cv2.GaussianBlur(gray, (5, 5), 0),
+            255,
+            cv2.ADAPTIVE_THRESH_MEAN_C,
+            cv2.THRESH_BINARY_INV,
+            51,
+            15,
+        ),
+        3,
+    )
+    rows, columns = np.where(ink > 0)
+    if len(rows) >= 50:
+        top, bottom = np.percentile(rows, [0.5, 99.5]).astype(int)
+        left, right = np.percentile(columns, [0.5, 99.5]).astype(int)
+        ink = ink[top : bottom + 1, left : right + 1]
+    grid = cv2.resize(ink, (128, 128), interpolation=cv2.INTER_AREA)
+    spectrum = cv2.dct(grid.astype(np.float64))[:32, :32]
     return np.packbits(spectrum > np.median(spectrum)).tobytes().hex()
+
+
+def difference(first, second):
+    """Return differing and total bits, or None for hashes of different formats."""
+    if not first or not second or len(first) != len(second):
+        return None
+    return (int(first, 16) ^ int(second, 16)).bit_count(), len(first) * 4

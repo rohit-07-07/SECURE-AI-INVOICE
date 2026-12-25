@@ -1,4 +1,4 @@
-import re
+import re, unicodedata
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Annotated, Literal
@@ -41,6 +41,22 @@ class Reading(Strict):
     destination: Literal["ABSENT", "UNVERIFIED", "SIM-PRIMARY", "SIM-RESERVE"] = (
         "ABSENT"
     )
+
+
+class OrderLine(Strict):
+    description: Text
+    price: Money
+    ordered: Money
+
+
+COMPANY_WORDS = {"pvt", "private", "ltd", "limited", "llp", "co", "company", "ms"}
+
+
+def plain(value):
+    """Compare names without punctuation, case or common company suffixes."""
+    value = unicodedata.normalize("NFKC", value).casefold().replace("m/s", " ")
+    value = "".join(" " if unicodedata.category(c)[0] in "PSZC" else c for c in value)
+    return " ".join(w for w in value.split() if w not in COMPANY_WORDS)
 
 
 def valid_gstin(value):

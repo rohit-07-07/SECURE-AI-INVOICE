@@ -21,6 +21,7 @@ from .models import (
     ChainEntry,
     Delivery,
     PaymentReceipt,
+    Counter,
 )
 from .management.commands.inbound import Handler
 from fixture_pdf import sample
@@ -74,6 +75,18 @@ class Integration(TransactionTestCase):
             supplier="Steel",
             city="Chennai",
             verifier=pyotp.random_base32(),
+            gstin="33AAPFU0939F1Z2",
+            orders={
+                "PO": [
+                    dict(
+                        description="Steel",
+                        price="50000",
+                        ordered="2",
+                        received="2",
+                        receipt="GR",
+                    )
+                ]
+            },
         )
         self.invoice = Invoice.objects.create(
             company="A",
@@ -317,7 +330,14 @@ class Integration(TransactionTestCase):
             igst="0",
             total="118000",
         )
-        Invoice.objects.update(status="Pending", approvals=[], data={"bill": bill})
+        Invoice.objects.update(
+            status="Pending",
+            approvals=[],
+            data={
+                "bill": bill,
+                "match": dict(order="PO", mapping=[0], issues=[], percent="2"),
+            },
+        )
         for n, actor in enumerate(("alpha", "beta")):
             response = self.request(
                 actor, "approve", {"id": str(self.invoice.pk), "version": n}
@@ -365,12 +385,9 @@ class Integration(TransactionTestCase):
 
         with tempfile.TemporaryDirectory() as temp, self.settings(ROOT=Path(temp)):
             for i, raw in enumerate(hidden_samples()):
-                # Different test sessions keep the fixed per-session upload limit intact.
-                if i == 10:
-                    token = self.tokens["one"] = secrets.token_urlsafe()
-                    Session.objects.filter(user=self.users["one"]).update(
-                        access=views.digest(token)
-                    )
+                # The allowance is per person, so clear it as the test owner.
+                if i % 10 == 0:
+                    Counter.objects.all().delete()
                 client = Client()
                 client.cookies["access"] = self.tokens["one"]
                 with transaction.atomic():
