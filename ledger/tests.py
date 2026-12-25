@@ -1,4 +1,4 @@
-import io, secrets, pyotp
+import io, secrets, time, pyotp
 from unittest.mock import patch
 from django.db import connection
 from django.test import TestCase, Client
@@ -7,6 +7,14 @@ from .imaging import cv2, np
 from .models import Account, Invoice, Vendor
 from .finance import Bill, validate, valid_gstin
 from .documents import render, scan
+
+
+def current_code(seed):
+    """Return a code with at least five seconds left, so it cannot expire in flight."""
+    remaining = 30 - time.time() % 30
+    if remaining < 5:
+        time.sleep(remaining + 0.05)
+    return pyotp.TOTP(seed).now()
 
 
 class Security(TestCase):
@@ -92,12 +100,13 @@ class Security(TestCase):
 
     def login(self, name):
         self.client = Client()
+        self.used = current_code(self.people[name].otp)
         self.assertEqual(
             self.post(
                 "login",
                 name=name,
                 password=self.password,
-                otp=pyotp.TOTP(self.people[name].otp).now(),
+                otp=self.used,
             ).status_code,
             200,
         )
@@ -146,7 +155,7 @@ class Security(TestCase):
                 "login",
                 name="admin",
                 password=self.password,
-                otp=pyotp.TOTP(self.people["admin"].otp).now(),
+                otp=self.used,
             ).status_code,
             401,
         )
@@ -270,7 +279,7 @@ class Security(TestCase):
                 challenge=challenge,
                 operation="verify",
                 supplier="Alpha",
-                otp=pyotp.TOTP(self.vendor.verifier).now(),
+                otp=current_code(self.vendor.verifier),
             ).status_code,
             200,
         )
@@ -295,9 +304,9 @@ class Security(TestCase):
             return_value=("prepare_batch", {"day": str(localdate())}),
         ):
             token = self.post("copilot", message="prepare").json()["token"]
-        code = pyotp.TOTP(self.people["a"].otp).now()
-        self.assertEqual(self.post("pay", token=token, otp=code).status_code, 403)
+        self.assertEqual(self.post("pay", token=token, otp=self.used).status_code, 403)
         Account.objects.filter(name="a").update(last_step=0)
+        code = current_code(self.people["a"].otp)
         self.assertEqual(self.post("pay", token=token + "x", otp=code).status_code, 403)
         self.assertIn(
             "SIM-PRIMARY", self.post("pay", token=token, otp=code).json()["csv"]
@@ -544,7 +553,7 @@ class Security(TestCase):
                 operation="verify",
                 supplier="Alpha",
                 challenge=code,
-                otp=pyotp.TOTP(self.vendor.verifier).now(),
+                otp=current_code(self.vendor.verifier),
             ).status_code,
             200,
         )
@@ -591,7 +600,7 @@ class Security(TestCase):
                     operation="verify",
                     supplier="Alpha",
                     challenge=code,
-                    otp=pyotp.TOTP(self.vendor.verifier).now(),
+                    otp=current_code(self.vendor.verifier),
                 ).status_code,
                 403,
             )
@@ -692,7 +701,7 @@ class Security(TestCase):
                     operation="verify",
                     supplier="Alpha",
                     challenge=candidate,
-                    otp=pyotp.TOTP(self.vendor.verifier).now(),
+                    otp=current_code(self.vendor.verifier),
                 ).status_code,
                 403,
             )

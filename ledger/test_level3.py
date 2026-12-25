@@ -28,6 +28,7 @@ from fixture_pdf import sample
 
 
 from .mail_fixture import port, signed_mail
+from .tests import current_code
 
 
 class Integration(TransactionTestCase):
@@ -118,7 +119,7 @@ class Integration(TransactionTestCase):
         return {
             "token": reply["token"],
             "idempotency_key": reply["idempotency_key"],
-            "otp": pyotp.TOTP(self.users[name].otp).now(),
+            "otp": current_code(self.users[name].otp),
         }
 
     def race(self, requests):

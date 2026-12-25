@@ -4,7 +4,6 @@ import copy, tempfile
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
-import pyotp
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.db import DatabaseError, connection, transaction
@@ -61,7 +60,7 @@ class Base(TestCase):
 
     def code(self, name):
         Account.objects.filter(name=name).update(last_step=0)
-        return pyotp.TOTP(self.people[name].otp).now()
+        return tests.current_code(self.people[name].otp)
 
 
 class Holds(Base):
@@ -233,10 +232,9 @@ class Registry(Base):
             403,
         )
         self.login("admin")
-        used = pyotp.TOTP(self.people["admin"].otp).now()
         self.assertEqual(
             self.post(
-                "enrol", kind="user", name="new.clerk", role="clerk", otp=used
+                "enrol", kind="user", name="new.clerk", role="clerk", otp=self.used
             ).status_code,
             403,
             "a sign-in code must not be reusable",
@@ -316,7 +314,7 @@ class Registry(Base):
         name, password, seed = out.getvalue().split()
         self.assertEqual(
             self.post(
-                "login", name=name, password=password, otp=pyotp.TOTP(seed).now()
+                "login", name=name, password=password, otp=tests.current_code(seed)
             ).status_code,
             200,
         )
