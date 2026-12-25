@@ -1,13 +1,13 @@
 # Release and deployment guide
 
-The verified system is local. No paid service, cloud resource, live DNS name or remote repository has been created. Use synthetic data for every environment. Keep the provisioned local folder separate from clean deployment checkouts.
+The verified system is local. No paid service, cloud resource or live DNS name has been created. Use synthetic data for every environment. Keep the provisioned local folder separate from clean deployment checkouts.
 
 ## Checks before release
 
 1. Use Python 3.13, Node 24 and Docker Engine with Compose. Create an isolated virtual environment, install requirements-dev.txt, run npm ci and npm run build. Use python validate_compose.py for local and production configuration checks. This accepts the official Windows standalone binary at .services/docker-compose.exe or Docker Compose on PATH. It uses random placeholders. Never share expanded configuration output.
 2. Run python verify_https.py. The script generates a temporary certificate and key material, validates the certificate in a real loopback HTTPS exchange and checks Django production settings. HSTS subdomain coverage and preload are enabled only for this isolated test. Both default off for real sites. Enable them only after confirming control and HTTPS support for all descendants. No preload registration is performed.
 3. For a private Docker demo, create .env containing the free-tier Gemini key, then run python start.py. The local web and preview ports must be free. Confirm database and scanner health, sign in and repeat the scenarios in DEMO.md. Compose validation cannot verify image builds, readiness, mounts or networking. Run these checks on a Docker host before submission.
-4. Push and pull-request CI installs dependencies, builds React, runs audits, checks Compose, verifies HTTPS, starts a disposable stack, executes the PostgreSQL suite, ClamAV controls and ZAP baseline, and fails on any high alert. A manual workflow dispatch also packages an image and digest for review. No registry push or deployment step is automatic. Live Gemini tests use the private local runner. Hosted CI remains unexecuted here.
+4. Push and pull-request CI installs dependencies, builds React, runs audits, checks Compose, verifies HTTPS, starts a disposable stack, executes the PostgreSQL suite, ClamAV controls and ZAP baseline, and fails on any high alert. A manual workflow dispatch also packages an image and digest for review. No registry push or deployment step is automatic. Live Gemini tests use the private local runner. Hosted CI passed for commit 2f466b0.
 
 ## Staging topology
 
@@ -26,9 +26,13 @@ Use compose.production.yaml with a dedicated, private PostgreSQL instance, ClamA
 
 The optional S3 adapter was retained. The tested production path uses the encrypted volume. A physical phone camera, managed object store, externally delivered email, remote PostgreSQL, Docker engine, hosted CI and a public HTTPS reverse proxy were outside the local tests. An authorized operator must verify those services before claiming a live deployment.
 
+## Supplier registry rollout
+
+Migration 0009 adds GSTIN and alias columns and the enrolment function. Existing suppliers start without a GSTIN, and their invoices cannot be approved until a finance admin registers one under People and suppliers. Pending invoices without an order match also need a match or a waiver. Fingerprints stored before this version use an older format and are not compared with new uploads. Number, date and total checks still cover them. Create further companies with `python manage.py add_company` as the migration owner.
+
 ## Level 3 rollout
 
-Apply 0007 and 0008 as the migration owner before starting ASGI and the inbound worker. Save a strong independent LEDGER_KEY for the web service in protected secret storage. Local development falls back to SECRET_KEY. Keep SECRET_KEY identical across workers because company addresses depend on it. Plan address changes before rotating it.
+Apply 0007, 0008 and 0009 as the migration owner before starting ASGI and the inbound worker. Save a strong independent LEDGER_KEY for the web service in protected secret storage. Local development falls back to SECRET_KEY. Keep SECRET_KEY identical across workers because company addresses depend on it. Plan address changes before rotating it.
 
 Configure INBOUND_DOMAIN and SUPPLIER_EMAILS on both workers. The latter is a JSON object such as {"supplier":"billing@example.invalid"}. Replace the examples with verified addresses for an authorized rollout. Port 8025 is internal in production. Arrange TLS, source-preserving delivery, DNS resolver controls and abuse limits before configuring MX. Enable INBOUND_LIVE_DNS=1 only for approved DNS checks. Without DNS evidence the normal listener flags mail. Outbound verification mail is configured separately.
 

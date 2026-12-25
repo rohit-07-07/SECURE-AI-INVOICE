@@ -26,6 +26,7 @@ async function api(action, data = {}, retry = true) {
 }
 
 const icons = {
+  Hold: "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M12 8v4m0 4h.01",
   Review: "M15 15l6 6 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
   Pending: "M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
   Approved: "M8 12l3 3 6-7 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
@@ -123,14 +124,296 @@ function InvoiceArt() {
   );
 }
 
-function Review({ row, role, run, reload, handle }) {
+// A finance admin's decision always carries a written reason.
+function Decide({ label, reference, body, run, reload }) {
+  return (
+    <form
+      className="decide"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const reason = e.target.reason.value;
+        run(async () => {
+          await api("resolve", { ...reference, ...body, reason });
+          await reload();
+        });
+      }}
+    >
+      <input
+        name="reason"
+        required
+        minLength="5"
+        maxLength="300"
+        placeholder="Reason"
+        aria-label={"Reason to " + label.toLowerCase()}
+      />
+      <button>{label}</button>
+    </form>
+  );
+}
+
+function Orders({ vendors, run, reload }) {
+  const [lines, setLines] = useState(1);
+  const all = vendors.flatMap((v) =>
+    Object.entries(v.orders).map(([number, items]) => ({ v, number, items })),
+  );
+  return (
+    <details className="panel">
+      <summary>
+        <Icon name="register" /> Purchase orders and goods receipts
+      </summary>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = e.target;
+          const f = new FormData(form);
+          const values = (key) => f.getAll(key);
+          run(async () => {
+            await api("order", {
+              supplier: f.get("supplier"),
+              order: f.get("order"),
+              lines: values("description").map((description, i) => ({
+                description,
+                ordered: values("ordered")[i],
+                price: values("price")[i],
+              })),
+            });
+            form.reset();
+            setLines(1);
+            await reload();
+          });
+        }}
+      >
+        <h3>New purchase order</h3>
+        <div className="fields">
+          <label>
+            Supplier
+            <select name="supplier">
+              {vendors.map((v) => (
+                <option key={v.supplier}>{v.supplier}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Order number
+            <input name="order" required maxLength="60" />
+          </label>
+        </div>
+        {Array.from({ length: lines }, (_, i) => (
+          <div className="fields" key={i}>
+            <label>
+              Product {i + 1}
+              <input name="description" required />
+            </label>
+            <label>
+              Quantity
+              <input name="ordered" inputMode="decimal" required />
+            </label>
+            <label>
+              Unit price
+              <input name="price" inputMode="decimal" required />
+            </label>
+          </div>
+        ))}
+        <div className="actions">
+          <button type="button" onClick={() => setLines(lines + 1)}>
+            Add line
+          </button>
+          <button>Create order</button>
+        </div>
+      </form>
+      {all.map(({ v, number, items }) => (
+        <form
+          key={v.supplier + number}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = e.target;
+            const f = new FormData(form);
+            run(async () => {
+              await api("receipt", {
+                supplier: v.supplier,
+                order: number,
+                receipt: f.get("receipt"),
+                quantities: f.getAll("quantity").map((x) => x || "0"),
+              });
+              form.reset();
+              await reload();
+            });
+          }}
+        >
+          <h3>
+            {v.supplier} · {number}
+          </h3>
+          {items.map((item, i) => (
+            <label key={i}>
+              {item.description} · ₹{item.price} · received {item.received} of{" "}
+              {item.ordered} {item.receipt && "(" + item.receipt + ")"}
+              {Number(item.received) < Number(item.ordered) ? (
+                <input
+                  name="quantity"
+                  inputMode="decimal"
+                  placeholder="Quantity received now"
+                />
+              ) : (
+                <input type="hidden" name="quantity" value="0" />
+              )}
+            </label>
+          ))}
+          {items.some((x) => Number(x.received) < Number(x.ordered)) && (
+            <div className="decide">
+              <input
+                name="receipt"
+                required
+                placeholder="Goods receipt number"
+                aria-label={"Goods receipt number for " + number}
+              />
+              <button>Record receipt</button>
+            </div>
+          )}
+        </form>
+      ))}
+    </details>
+  );
+}
+
+function Company({ people, vendors, run, reload }) {
+  const [kind, setKind] = useState("user");
+  const [role, setRole] = useState("clerk");
+  const [issued, setIssued] = useState(null);
+  const supplierList = (
+    <label>
+      Supplier
+      <select name="supplier">
+        {vendors.map((v) => (
+          <option key={v.supplier}>{v.supplier}</option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <details className="panel">
+      <summary>
+        <Icon name="shield" /> People and suppliers
+      </summary>
+      {people.map((x) => (
+        <p key={x.name}>
+          {x.name} · {x.role} {x.supplier && "· " + x.supplier}
+        </p>
+      ))}
+      {vendors.map((v) => (
+        <p key={v.supplier}>
+          {v.supplier} · {v.city} · GSTIN {v.gstin || "not registered"}
+          {v.aliases.length > 0 && " · also " + v.aliases.join(", ")}
+        </p>
+      ))}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          const form = e.target;
+          const body = Object.fromEntries(new FormData(form));
+          run(async () => {
+            setIssued(null);
+            setIssued(await api("enrol", body));
+            form.reset();
+            setKind("user");
+            setRole("clerk");
+            await reload();
+          });
+        }}
+      >
+        <label>
+          Action
+          <select
+            name="kind"
+            value={kind}
+            onChange={(e) => setKind(e.target.value)}
+          >
+            <option value="user">Add a user</option>
+            <option value="supplier">Add a supplier</option>
+            <option value="registration">Update supplier registration</option>
+          </select>
+        </label>
+        <div className="fields">
+          {kind !== "registration" && (
+            <label>
+              {kind === "user" ? "Username" : "Registered name"}
+              <input name="name" required autoComplete="off" />
+            </label>
+          )}
+          {kind === "user" && (
+            <label>
+              Role
+              <select
+                name="role"
+                value={role}
+                onChange={(e) => setRole(e.target.value)}
+              >
+                <option value="supplier">Supplier</option>
+                <option value="clerk">Accounts clerk</option>
+                <option value="approver">Approver</option>
+                <option value="admin">Finance admin</option>
+              </select>
+            </label>
+          )}
+          {(kind === "registration" ||
+            (kind === "user" && role === "supplier")) &&
+            supplierList}
+          {kind === "supplier" && (
+            <>
+              <label>
+                City
+                <input name="city" required />
+              </label>
+              <label>
+                Independent contact email
+                <input name="contact" type="email" required />
+              </label>
+            </>
+          )}
+          {kind !== "user" && (
+            <>
+              <label>
+                GSTIN
+                <input name="gstin" required maxLength="15" />
+              </label>
+              <label>
+                Other printed names, comma separated
+                <input name="aliases" />
+              </label>
+            </>
+          )}
+          <label>
+            New authenticator code
+            <input name="otp" required autoComplete="one-time-code" />
+          </label>
+        </div>
+        <button>Save</button>
+      </form>
+      {issued && (
+        <div className="notice" role="status">
+          <p>
+            {issued.name} saved.{" "}
+            {Object.keys(issued.once).length > 0 &&
+              "Copy these now. They are not shown again."}
+          </p>
+          {Object.entries(issued.once).map(([k, v]) => (
+            <p key={k}>
+              {k.replace("_", " ")}: <code>{v}</code>
+            </p>
+          ))}
+        </div>
+      )}
+    </details>
+  );
+}
+
+function Review({ row, role, run, reload, handle, note }) {
   const [urls, setUrls] = useState([]);
   const [bill, setBill] = useState(row.data.bill);
-  const [answer, setAnswer] = useState("");
+  const [answer, setAnswer] = useState(note);
   const editable =
     ["supplier", "clerk"].includes(role) &&
     ["Uploaded", "Pending", "Review"].includes(row.status);
-  const [order, setOrder] = useState(row.data.match?.order || "PO-101");
+  const [order, setOrder] = useState(row.data.match?.order || "");
   const [due, setDue] = useState(row.data.due || "");
   const ref = { id: row.id, version: row.version };
   const preview = () =>
@@ -181,7 +464,7 @@ function Review({ row, role, run, reload, handle }) {
               run(async () => {
                 const reply = await api("copilot", { ...ref, message, order });
                 setAnswer(reply.answer);
-                handle(reply);
+                handle(reply, true);
                 await reload();
               });
             }}
@@ -205,10 +488,66 @@ function Review({ row, role, run, reload, handle }) {
             <p key={note}>{note}</p>
           ))}
           {row.issues.map((issue) => (
-            <p className="alert" key={issue}>
-              {issue}
-            </p>
+            <div key={issue}>
+              <p className="alert">{issue}</p>
+              {role === "admin" &&
+                ["Review", "Pending"].includes(row.status) &&
+                row.data.flags?.includes(issue) && (
+                  <Decide
+                    label="Dismiss flag"
+                    reference={ref}
+                    body={{ decision: "dismiss", issue }}
+                    {...{ run, reload }}
+                  />
+                )}
+            </div>
           ))}
+          {[...(row.data.released || []), ...(row.data.cleared || [])].map(
+            (x) => (
+              <p key={x.at}>
+                {x.issue ? "Dismissed: " + x.issue : "Released from hold"} ·{" "}
+                {x.by} · {x.reason}
+              </p>
+            ),
+          )}
+          {row.data.po_waiver && (
+            <p>
+              Purchase order waived · {row.data.po_waiver.by} ·{" "}
+              {row.data.po_waiver.reason}
+            </p>
+          )}
+          {role === "admin" && !["Paid", "Rejected"].includes(row.status) && (
+            <section>
+              <h3>
+                <Icon name="shield" /> Finance admin decision
+              </h3>
+              {row.status === "Hold" && (
+                <Decide
+                  label="Release hold"
+                  reference={ref}
+                  body={{ decision: "release" }}
+                  {...{ run, reload }}
+                />
+              )}
+              {bill &&
+                ["Review", "Pending"].includes(row.status) &&
+                !row.data.po_waiver &&
+                (!row.data.match || row.data.match.issues.length > 0) && (
+                  <Decide
+                    label="Waive purchase order"
+                    reference={ref}
+                    body={{ decision: "waive" }}
+                    {...{ run, reload }}
+                  />
+                )}
+              <Decide
+                label="Reject invoice"
+                reference={ref}
+                body={{ decision: "reject" }}
+                {...{ run, reload }}
+              />
+            </section>
+          )}
           {bill && (
             <form
               onSubmit={(e) => {
@@ -253,6 +592,7 @@ function Review({ row, role, run, reload, handle }) {
                 <label>
                   Purchase order
                   <input
+                    placeholder="Leave empty to find it"
                     value={order}
                     onChange={(e) => setOrder(e.target.value)}
                   />
@@ -306,7 +646,10 @@ function App() {
     [selected, select] = useState(null);
   const [ids, setIds] = useState(null),
     [batch, setBatch] = useState(null);
-  function handle(reply) {
+  const [note, setNote] = useState("");
+  function handle(reply, open) {
+    setNote(reply.answer || "");
+    if (reply.id && !open) select(reply.id);
     if (reply.ids) {
       setIds(reply.ids);
       select(null);
@@ -343,6 +686,7 @@ function App() {
     setEvents([]);
     setIds(null);
     setBatch(null);
+    setNote("");
     select(null);
     if (!workspace?.user) return;
     let stopped = false,
@@ -486,7 +830,7 @@ function App() {
             ))}
           </details>
           <div className="metrics">
-            {["Review", "Pending", "Approved", "Paid"].map((status) => (
+            {["Hold", "Review", "Pending", "Approved", "Paid"].map((status) => (
               <div key={status} data-status={status}>
                 <Icon name={status} />
                 <small>{status}</small>
@@ -543,7 +887,11 @@ function App() {
               onSubmit={(e) => {
                 e.preventDefault();
                 const message = e.target.message.value;
-                run(async () => handle(await api("copilot", { message })));
+                run(async () => {
+                  const reply = await api("copilot", { message });
+                  if (reply.id) await reload();
+                  handle(reply);
+                });
               }}
             >
               <input
@@ -554,6 +902,7 @@ function App() {
               />
               <button>Run request</button>
             </form>
+            {note && !row && <p role="status">{note}</p>}
             {ids && (
               <button onClick={() => setIds(null)}>
                 Clear filter ({ids.length})
@@ -565,6 +914,11 @@ function App() {
               <h2>
                 <Icon name="Paid" /> Simulated payment · {batch.day}
               </h2>
+              {batch.skipped.map((x) => (
+                <p className="alert" key={x}>
+                  {x}
+                </p>
+              ))}
               {batch.items.map(([id, , name, dest, total]) => (
                 <p key={id}>
                   {name} · {dest} · ₹{total} · {id}
@@ -634,6 +988,7 @@ function App() {
                   data-selected={selected === x.id}
                   key={x.id}
                   onClick={() => {
+                    setNote("");
                     select(x.id);
                     setTimeout(
                       () =>
@@ -658,7 +1013,17 @@ function App() {
           {row && (
             <Review
               key={row.id + row.version}
-              {...{ row, role: workspace.role, run, reload, handle }}
+              {...{ row, role: workspace.role, run, reload, handle, note }}
+            />
+          )}
+          {["clerk", "admin"].includes(workspace.role) && (
+            <Orders vendors={workspace.vendors} {...{ run, reload }} />
+          )}
+          {workspace.role === "admin" && (
+            <Company
+              people={workspace.people}
+              vendors={workspace.vendors}
+              {...{ run, reload }}
             />
           )}
           {workspace.vendors.map((v) => (

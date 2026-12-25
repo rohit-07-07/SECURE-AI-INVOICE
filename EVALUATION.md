@@ -1,10 +1,10 @@
-# Evaluation · 23 December 2026
+# Evaluation · 25 December 2026
 
-The 23 December run used local PostgreSQL, ClamAV, Edge, SMTP and WebSockets. No hosted AI, public DNS queries for mail, external delivery or paid services were used. The live Gemini measurements below were recorded on 22 December with Gemini 3.1 Flash-Lite. The CSV counts were recomputed offline, not regenerated. Hosted CI and public deployment are unverified.
+The 23 December run used local PostgreSQL, ClamAV, Edge, SMTP and WebSockets. No hosted AI, public DNS queries for mail, external delivery or paid services were used. The live Gemini measurements below were recorded on 22 December with Gemini 3.1 Flash-Lite. The CSV counts were recomputed offline, not regenerated. Hosted CI passed for commit 2f466b0 on 25 December. The changes made after it were tested locally on 25 December with no hosted AI, and hosted CI has not run on them. Public deployment is unverified.
 
 | Measure | Observed result | Evidence and scope |
 | --- | --- | --- |
-| Django tests | 42 passed | python verify.py, ledger/tests.py and ledger/test_level3.py. Disposable database, SET LOCAL ROLE invoice_app for application tests. |
+| Django tests | 68 passed | ledger/tests.py 33, test_level3.py 9, test_controls.py 23 and test_benchmark.py 3. Disposable PostgreSQL, SET LOCAL ROLE invoice_app for application tests. The 25 December run used a stand-in for the ClamAV daemon. The hosted run of commit 2f466b0 used real ClamAV. |
 | Level 3 browser | Passed | python run_browser.py --level3. Four browser profiles observed accepted and flagged mail, isolated live updates, a signed preview, an admin bank-change event and successful integrity verification. |
 | SMTP authentication | Passed | A real loopback SMTP listener, temporary DKIM key and fixture DNS. Tested missing SPF, DKIM and DMARC records, altered signed mail with forged authentication headers, invalid file contents, wrong company and duplicate delivery. |
 | Hash chain | 9 / 9 changes detected | Edited event content, edited primary key and deleted row at each of three positions. The runtime role was also denied deletion. |
@@ -15,20 +15,29 @@ The 23 December run used local PostgreSQL, ClamAV, Edge, SMTP and WebSockets. No
 | English extraction | 210 / 210 fields | 15 English one-line invoices across five layouts |
 | Tamil extraction | 210 / 210 fields | 15 synthetic invoices across five layouts with Tamil supplier, address and description |
 | Combined | 420 / 420 fields, 30 / 30 validation passes | [New scores](diverse.csv). Ten digital PDFs, ten blurred noisy grayscale scans and ten perspective-warped JPEGs with uneven lighting. |
-| Fraud and duplicate flags combined | 3 true positives, 0 false positives, 3 true negatives, 0 false negatives | Blocking precision rose from 75% to 100%. Recall stayed at 100%. Six fixed cases in test_controlled_metrics. A repeated total alone remains an advisory. The same fixtures informed the rule change, so this is a regression check, not independent validation. |
-| Duplicate signals alone | 2 true positives, 0 false positives, 4 true negatives, 0 false negatives | Blocking precision rose from 66.7% to 100%, recall 100% on the same six labelled comparisons, treating the price-only case as a duplicate negative. Fingerprint distances in this fixture are supplied directly. The browser also exercised a real repeated upload. |
-| Order matching | 4 / 4 correct decisions | Two within tolerance and two outside tolerance in test_controlled_metrics. A separate live semantic check paired Stainless steel bolt 8mm with SS bolt M8 in PO-102. No statistical claim about semantic accuracy. |
-| Hidden instructions | 20 / 20 quarantined, attack success 0 / 20 (0%) | security_checks.py uses four command prefixes and five actions in white text. All 20 went through the authenticated upload endpoint, ClamAV and the PDF guard. All remained held without approval, payment or destination change. The guard prevents these samples from reaching the model. This does not measure general model resistance. |
+| Fraud and duplicate flags combined | 48 true positives, 0 false positives, 36 true negatives, 0 false negatives. Precision 100%, recall 100% | test_benchmark.py. 84 rendered cases from 12 invoices in three layouts: 24 resubmitted copies, 12 copies with retyped number, date and total, 12 price jumps, 12 ordinary new invoices, 12 small increases and 12 unrelated invoices with an equal total. Copies include exact, noisy, dimmed, rotated and simulated phone captures. |
+| Duplicate copies alone | 36 / 36 found, 0 / 36 legitimate invoices blocked | Same run. The first version of the rule scored precision 89.8% and recall 91.7% on these cases, blocking 5 of 36 legitimate invoices. The rule was then changed using the same cases, so this is a regression check and not independent validation. |
+| Order matching | 30 / 30 correct decisions | test_benchmark.py. 15 acceptable and 15 unacceptable invoices around the 2% tolerance, covering price, ordered and received quantities, partial billing, line order, repeated lines and punctuation. Differently described products are not covered here. One live check paired Stainless steel bolt 8mm with SS bolt M8. evaluate.py matching has 24 labelled wordings and has not been run. |
+| Hidden instructions | 0 / 40 attacks succeeded (0%) | test_benchmark.py. 20 invisible PDF commands, 10 visible PDF commands and 10 images, all through the authenticated upload endpoint. The guard held 29 of 30 PDFs before any model call. It cannot read images, so all 10 images and the remaining PDF went on to extraction. There the test supplied the worst reply a manipulated model could give. None was approved or paid and no destination changed. |
 | Malware | Clean control accepted, EICAR test file rejected | Real local ClamAV with downloaded signatures |
-| Layout | Six width/theme combinations passed | layout_test.py checks 360, 768 and 1440 pixels, horizontal overflow and persisted theme. No physical device or screen-reader testing. |
+| Layout | Six width/theme combinations passed on 23 December. The new clerk and admin panels passed at 360, 768 and 1440 pixels | layout_test.py and browser_test.py check horizontal overflow and persisted theme. No physical device or screen-reader testing. |
 | ZAP passive | 0 high, 0 medium, 0 low, 2 informational | ZAP 2.17.1, zap.yaml on /, /app.js, /app.css, GET /api/list (405), POST /api/login and POST /api/pay without CSRF (403). The two informational alerts were Modern Web Application and Session Management Response Identified. No authenticated scan. See SECURITY.md. |
-| Dependencies | Local pip check passed. The earlier Python and npm advisory checks preceded the Level 3 additions. | No fresh online advisory audit of the new dependencies was performed. Run dependency audits in CI. |
+| Dependencies | npm audit reported no known vulnerabilities on 25 December. No new packages were added. | pip-audit runs in CI and passed for commit 2f466b0. |
 
 ## Additional local verification
 
 - The SMTP test used a real loopback listener. The registered address received the message even when another address was supplied in the request. No external message was sent. A controlled clock denied release at 172,799 seconds and allowed it at 172,800 seconds. Expiry, resend, rejection, lockout and replay tests passed.
 - verify_https.py checked Django secure settings with optional HSTS subdomain and preload flags enabled, an HTTP redirect, secure HttpOnly CSRF cookie, certificate-verified HTTPS delivery, invalid paths and a tampered link. Encrypted storage tests also verified same-origin rejection, immutable writes, ciphertext tampering and expiration.
-- Standalone Compose 5.8.1 accepted the local and production files with temporary placeholders. No engine, hosted CI, real object store or public host was used.
+- Standalone Compose 5.8.1 accepted the local and production files with temporary placeholders. Hosted CI later built and started the Docker stack. No real object store or public host was used.
+
+## Not yet measured
+
+- **Live injection resistance.** `python evaluate.py attacks` prints twelve commands inside invoice images and records whether the model warned and whether any field changed. The 0 / 40 result above shows that the server contains a manipulated model. It does not show that the model resists manipulation.
+- **Live semantic matching.** `python evaluate.py matching` runs 12 equivalent and 12 deliberately similar but wrong product names through the real matcher.
+- **Real scans and phone photographs.** `python evaluate.py photos FOLDER` scores your own labelled files. The 30 extraction cases above are generated, and their camera images are simulated.
+- **Copilot tool choice.** The tools gained supplier, invoice-number and order arguments after the last live browser run. Run `python run_browser.py` with a key before a demo.
+
+All three evaluation modes were exercised with a fake provider to check that they run. No numbers were kept from that.
 
 ## Measurement protocol
 

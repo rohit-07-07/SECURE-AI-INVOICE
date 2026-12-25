@@ -270,6 +270,34 @@ details code {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
+.metrics {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.panel {
+  margin: 18px auto;
+  padding: 8px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+.panel form {
+  margin: 14px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.decide,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0;
+}
+.decide input {
+  flex: 1 1 200px;
+  width: auto;
+  margin: 0;
+}
 .metrics > div {
   padding: 18px 20px;
 }
@@ -291,7 +319,8 @@ details code {
   --ink: var(--blue);
   --tint: var(--sky);
 }
-[data-status="Hold"] {
+[data-status="Hold"],
+[data-status="Rejected"] {
   --ink: var(--red);
   --tint: var(--rose);
 }

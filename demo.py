@@ -29,6 +29,10 @@ with transaction.atomic():
         ("reviewer2", "approver", "Kaveri", ""),
         ("admin", "admin", "Kaveri", ""),
         ("outside", "supplier", "Other", "Lotus Steel"),
+        ("other-clerk", "clerk", "Other", ""),
+        ("other-reviewer", "approver", "Other", ""),
+        ("other-reviewer2", "approver", "Other", ""),
+        ("other-admin", "admin", "Other", ""),
     ]:
         if Account.objects.filter(name=name).exists():
             continue
@@ -47,12 +51,18 @@ with transaction.atomic():
             print(name, password, otp, file=file)
 from ledger.models import Vendor
 
+# Synthetic registrations with valid checksums. Older local databases gain them here too.
+GSTINS = {"Lotus Steel": "33AAPFU0939F1Z2", "Arun Tools": "33ABCDE1234F1Z7"}
+for supplier, gstin in GSTINS.items():
+    Vendor.objects.filter(supplier=supplier, gstin="").update(gstin=gstin)
+
 for user in Account.objects.filter(role="supplier"):
     vendor, created = Vendor.objects.get_or_create(
         company=user.company,
         supplier=user.supplier,
         defaults={
             "city": "Coimbatore",
+            "gstin": GSTINS[user.supplier],
             "verifier": pyotp.random_base32(),
             "orders": {
                 "PO-101": [

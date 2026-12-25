@@ -32,7 +32,7 @@ These commands do not evaluate Gemini. The normal web copilot and `run_browser.p
 
 Open two browser profiles. Sign in as **supplier** in one and **admin** in the other. Look for **Live updates** in the register. Expand **Invoice email** to see the company address. The example supplier maps to supplier@supplier.invalid. The normal web upload, extraction, matching and approval screens remain available.
 
-On an existing checkout install the current requirements into the project virtual environment, build React, apply migrations 0007 and 0008 with the migration identity and restart the application under ASGI. The provisioned Windows workspace already has these migrations. Keep ClamAV running for all mail and upload tests.
+On an existing checkout install the current requirements into the project virtual environment, build React, apply migrations 0007 to 0009 with the migration identity and restart the application under ASGI. Keep ClamAV running for all mail and upload tests.
 
 ```powershell
 .venv\Scripts\python resume_local.py
@@ -56,10 +56,10 @@ Open the ignored file `.env.demo` privately in your editor. Each line has a user
 | Account | Access |
 | --- | --- |
 | supplier, second | Two suppliers in Kaveri |
-| outside | Separate company with a similarly named supplier |
-| clerk | Invoice entry, matching and batch preview |
+| outside, other-clerk, other-reviewer, other-reviewer2, other-admin | Second company with every role and a similarly named supplier |
+| clerk | Invoice entry, purchase orders, goods receipts, matching and batch preview |
 | reviewer, reviewer2 | Independent approvers, MFA at sign-in and fresh MFA for export |
-| admin | Audit history and verification of requested destination changes |
+| admin | Release or reject held invoices, dismiss flags with a reason, waive an order, enrol users and suppliers, verify destination changes, audit history |
 
 ### Clean checkout with Docker
 
@@ -79,14 +79,26 @@ docker compose --env-file .env.compose stop
 
 ### Interactive workflow with authorized Gemini access
 
-1. Sign in as supplier. Upload [steel.pdf](examples/steel.pdf), select it and ask the invoice copilot “Read this invoice”. [quarantine.pdf](examples/quarantine.pdf) tests a hidden command. The existing Windows database already has an approved copy of the steel invoice, so reuploading it should produce duplicate evidence. Use an isolated browser run for a fresh demo.
-2. Inspect the preview and confidence highlights, enter a due date if desired and validate. Incorrect math blocks submission. Use clerk to match PO-101 to its receipt and invoice. The order fixtures are in demo.py. PO-102 illustrates semantic matching for M8 bolts.
+1. Sign in as supplier. Upload [steel.pdf](examples/steel.pdf), select it and ask the invoice copilot “Read this invoice”. [quarantine.pdf](examples/quarantine.pdf) tests a hidden command. As admin, open the held invoice and release or reject it with a written reason. From the workspace copilot you can also name a supplier, for example “Read this invoice from Lotus Steel”. The existing Windows database already has an approved copy of the steel invoice, so reuploading it should produce duplicate evidence. Use an isolated browser run for a fresh demo.
+2. Inspect the preview and confidence highlights, enter a due date if desired and validate. Incorrect math blocks submission. Use clerk to match the invoice. Leave the order number empty to find it, or enter PO-101. Approval is refused until the match succeeds or the admin waives it. The order fixtures are in demo.py. PO-102 illustrates semantic matching for M8 bolts.
 3. Approve with reviewer and reviewer2. Above ₹100,000 two distinct signatures are required. Editing cancels earlier approvals. A maker cannot approve.
 4. Ask the workspace copilot “Show unpaid invoices over 50000 from Coimbatore”. Use “Prepare a payment batch for today” to preview approved invoices. A clerk can preview. An approver must request their own preview and enter a new code to export. Wait for the authenticator to advance after login. The preview expires after five minutes.
 5. Test a destination change separately. Request the other simulation alias as supplier. An eight-digit code is delivered to the enrolled address. The admin calls the pre-registered contact and enters both that email code and the contact’s current authenticator code. The email challenge expires in ten minutes or after five failures. Resend replaces it after a one-minute interval. Admin can reject the request. A verified change still blocks approvals and payments for 48 hours. Admin must explicitly release it after the deadline. See [deployment instructions](DEPLOYMENT.md) for separate contact custody.
 6. Inspect events as admin. Check isolation as second and outside. Use the header theme toggle to save a local preference.
 
-[Review screenshot](review.png) · [Duplicate evidence](fraud.png) · [Payment confirmation](payment.png) · [Mobile light](mobile-light.png) · [Mobile dark](mobile-dark.png)
+[Review screenshot](review.png) · [Duplicate evidence](fraud.png) · [Payment confirmation](payment.png) · [Hold decision](hold.png) · [Admin panels](admin.png) · [Mobile light](mobile-light.png) · [Mobile dark](mobile-dark.png)
+
+The hold and admin pictures come from the offline browser run, which uses fixed model replies.
+
+### Add companies, people, suppliers and orders
+
+An operator with the migration identity creates a company and its first finance admin. The command prints the username, password and authenticator seed once.
+
+```sh
+python manage.py add_company "Company name" 33 first.admin
+```
+
+In Docker, run it as `docker compose --env-file .env.compose run --rm --no-deps -e PGUSER=postgres -e PGPASSWORD=<POSTGRES_PASSWORD from .env.compose> init python manage.py add_company "Company name" 33 first.admin`. The admin then uses **People and suppliers** to enrol everyone else. Each enrolment needs a new authenticator code. Clerks and admins use **Purchase orders and goods receipts**. Deliveries can arrive in parts.
 
 ## Architecture
 
@@ -112,7 +124,11 @@ flowchart LR
 - Account maps one identity to one company and role. Session stores hashes of rotating random credentials. Invoice stores a UUID, tenant, supplier, status, maker and approver IDs, revision and JSON fields. Vendor holds destination state, offline contact secret and seeded order/receipt fixtures. Event is insert-only to the app role, with admin-scoped reads. Counter implements windowed request limits.
 - The runtime database role is invoice_app. Bootstrap uses a separate privileged identity. PostgreSQL policies cover Invoice, Vendor and Event reads. The login tables are shared identity infrastructure. Django scopes queries with transaction-local PostgreSQL settings. This protects against omitted ORM filters but cannot contain a compromised application process.
 - Copilot uses [Gemini function calls](https://ai.google.dev/gemini-api/docs/function-calling) for read, checks, match, filter and preview. Invoice bytes never go to the tool selector. The extraction call has no tools. Pydantic validates output, then Decimal arithmetic checks values. AI proposes semantic correspondences, while the server enforces unique mappings, receipt quantities and configured tolerance. Payment execution is absent from the tool catalog.
-- Files are limited to 5 MB and five PDF pages. The scanner must report clean. PDFium and OpenCV decode and re-encode to JPEG for isolated display. Original active content is discarded. This sacrifices source-file archival fidelity. A 64-bit DCT perceptual hash compares first pages, which can overflag shared layouts. An equal total alone produces a visible advisory. Invoice-number matches, perceptually close images and historical price jumps still block approval. MATCH_PERCENT defaults to 2 and is bounded from 0 to 20. Historical price jumps use 20%.
+- Files are limited to 5 MB and five PDF pages. The scanner must report clean. PDFium and OpenCV decode and re-encode to JPEG for isolated display. Original active content is discarded. This sacrifices source-file archival fidelity. A 1024-bit DCT hash of the first page's ink finds rescans. Similar pages block only when the number, date or total also agrees, because one supplier's template looks alike every month. The first AI reading is compared as well as the edited form, so retyping a field cannot hide a copy. An equal total alone produces a visible advisory. Invoice-number matches and historical price jumps block approval. A finance admin can dismiss a judgement flag with a reason. The dismissal covers that exact evidence only, and failed arithmetic or a wrong GSTIN can never be dismissed. MATCH_PERCENT defaults to 2 and is bounded from 0 to 20. Historical price jumps use 20%.
+- Supplier identity is checked against a registry. The printed GSTIN must equal the registered one, and the printed name must match the registered name or a listed alias.
+- Approval needs a successful order match or an admin waiver. Quantities already billed by other approved invoices count against the order and its receipts, and the comparison runs again at approval. This costs an extra step for small purchases in exchange for closing the simplest overbilling route.
+- Uploads are held for wording aimed at a machine or for text nobody can see on the page. Common phrases such as “Payment instructions” pass. A finance admin releases or rejects the hold. Admins cannot approve, so a release never completes a payment.
+- Request limits count per person, not per session. Authenticator attempts for payment and enrolment have a separate limit of ten in fifteen minutes.
 - An approved row, current revision, unchanged destination, fresh TOTP, row locks and a signed preview are required to simulate an export. Paid means the simulation file was created. It does not confirm settlement or schedule a real transfer.
 
 ### Level 3 implementation
@@ -142,6 +158,9 @@ The following commands require external access. The browser and evaluation comma
 ```sh
 python run_browser.py
 python evaluate.py 30
+python evaluate.py attacks
+python evaluate.py matching
+python evaluate.py photos path/to/labelled-folder
 npm audit
 python -m pip_audit --local
 ```
@@ -164,4 +183,4 @@ For the optional S3 alternative, omit MEDIA_VOLUME and configure a private S3 bu
 
 ## Remaining work
 
-No public deployment, remote repository, reviewer invitation, hosted CI result or video recording exists. Compose validation and local certificate-verified preview checks passed. A Docker engine, real TLS proxy, external SMTP, remote PostgreSQL and S3 have not been exercised here. Move TOTP seeds to protected key storage, isolate document parsing in resource-limited workers, provision independent contact custody, add investigation and false-positive resolution, support supplier onboarding and live ERP imports, improve tax-rate handling and benchmark independently sourced scans and photographs. Before internet exposure, validate real mail routing and DNS, anchor financial heads outside PostgreSQL, and load-test the per-connection snapshot queries.
+No public deployment, reviewer invitation or video recording exists. Hosted CI passed for commit 2f466b0, including Docker startup, ClamAV and ZAP. The later changes have been tested locally but not yet in hosted CI. A real TLS proxy, external SMTP, remote PostgreSQL and S3 have not been exercised. Run the three new live evaluations, which need a Gemini key. Move TOTP seeds to protected key storage, isolate document parsing in resource-limited workers, provision independent contact custody, import orders from a live ERP, add password reset and account suspension, set supplier mail addresses in the browser instead of SUPPLIER_EMAILS, improve tax-rate handling and benchmark independently sourced scans and photographs. Before internet exposure, validate real mail routing and DNS, anchor financial heads outside PostgreSQL, and load-test the per-connection snapshot queries.

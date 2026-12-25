@@ -71,7 +71,7 @@ def responses():
             }
         },
         {"functionCall": {"name": "prepare_batch"}},
-        read,
+        {"functionCall": {"name": "read_invoice", "args": {"supplier": "Lotus Steel"}}},
         reading,
     ]
 
@@ -149,6 +149,18 @@ def exercise(stack):
         page.click('button:text("Validate and submit")')
         page.wait_for_selector('h2:text("Pending")')
         clerk = login("clerk")
+        clerk.click("summary:has-text('Purchase orders')")
+        clerk.select_option(".panel [name=supplier]", "Lotus Steel")
+        clerk.fill("[name=order]", "PO-900")
+        clerk.fill("[name=description]", "Copper wire")
+        clerk.fill("[name=ordered]", "10")
+        clerk.fill("[name=price]", "640")
+        clerk.click('button:text("Create order")')
+        block = clerk.locator('.panel form:has-text("Lotus Steel · PO-900")').first
+        block.locator("[name=quantity]").fill("4")
+        block.locator("[name=receipt]").fill("GR-900")
+        block.get_by_text("Record receipt").click()
+        clerk.get_by_text("received 4 of 10").wait_for()
         clerk.locator(".row").first.click()
         clerk.click('button:text("Match order")')
         clerk.wait_for_selector("text=Matched within")
@@ -183,8 +195,11 @@ def exercise(stack):
         )
         supplier.click('button:text("Upload invoice")')
         supplier.wait_for_selector('h2:text("Uploaded")')
-        supplier.fill(".split [name=message]", "Read this invoice")
-        supplier.click('button:text("Ask copilot")')
+        # The workspace copilot finds the newest unread invoice by supplier name.
+        supplier.fill(
+            '[aria-label="Workspace request"]', "Read this invoice from Lotus Steel"
+        )
+        supplier.click('button:text("Run request")')
         supplier.wait_for_selector("text=same number", timeout=110000)
         supplier.screenshot(path=output / "fraud.png", full_page=True)
         from email import message_from_bytes
@@ -200,12 +215,41 @@ def exercise(stack):
         challenge = re.search(r"(?m)^([0-9]{8})\s*$", message.get_content()).group(1)
         admin = login("admin")
         admin.fill("[name=challenge]", challenge)
-        admin.fill("[name=otp]", pyotp.TOTP(accounts["callback-supplier"][0]).now())
+        admin.fill(
+            "form:has([name=challenge]) [name=otp]",
+            pyotp.TOTP(accounts["callback-supplier"][0]).now(),
+        )
         admin.click('button:text("Verify contact")')
         admin.wait_for_selector("text=48-hour cooling period")
         with admin.expect_response("**/api/bank") as result:
             admin.click('button:text("Release after 48 hours")')
         assert result.value.status == 403
+        # Release the quarantined file with a written reason, then enrol a new clerk.
+        admin.locator('.row:has-text("Hold")').click()
+        release = admin.locator('.decide:has-text("Release hold")')
+        release.locator("[name=reason]").fill("Checked with the supplier by phone")
+        admin.screenshot(path=output / "hold.png", full_page=True)
+        release.get_by_role("button").click()
+        admin.wait_for_selector('h2:text("Uploaded")')
+        admin.click("summary:has-text('People and suppliers')")
+        admin.fill(".panel [name=name]", "clerk.two")
+        time.sleep(31 - time.time() % 30)
+        admin.fill(".panel [name=otp]", pyotp.TOTP(accounts["admin"][1]).now())
+        admin.locator(".panel").get_by_role("button", name="Save").click()
+        admin.get_by_text("Copy these now").wait_for()
+        admin.click("summary:has-text('Purchase orders')")
+        for tab in (admin, clerk):
+            for width in (360, 768, 1440):
+                tab.set_viewport_size(dict(width=width, height=900))
+                assert tab.evaluate(
+                    "document.documentElement.scrollWidth<=innerWidth"
+                ), width
+                if tab is admin and width != 768:
+                    # Hide the one-time secrets before taking a picture.
+                    tab.evaluate(
+                        "document.querySelectorAll('.panel code').forEach(x=>x.textContent='hidden')"
+                    )
+                    tab.screenshot(path=output / f"admin-{width}.png", full_page=True)
         for context in browser.contexts:
             for tab in context.pages:
                 tab.goto("about:blank")
