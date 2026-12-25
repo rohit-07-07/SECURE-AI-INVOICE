@@ -25,6 +25,104 @@ async function api(action, data = {}, retry = true) {
   return body;
 }
 
+const icons = {
+  Review: "M15 15l6 6 M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0",
+  Pending: "M12 7v5l3 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+  Approved: "M8 12l3 3 6-7 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+  Paid: "M3 5h18v14H3z M3 10h18 M7 15h3",
+  upload: "M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5",
+  spark: "M10 4Q10 13 2 13Q10 13 10 22Q10 13 18 13Q10 13 10 4ZM19 2v6m-3-3h6",
+  refresh: "M20 10a8 8 0 1 0-1 7 M20 4v6h-6",
+  exit: "M10 3H4v18h6 M9 12h12m-5-5 5 5-5 5",
+  mail: "M2 5h20v14H2z M2 6l10 7 10-7",
+  shield: "M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M12 8v4m0 4h.01",
+  register: "M3 4h18v16H3z M3 10h18 M9 10v10",
+};
+
+function Icon({ name }) {
+  return (
+    <svg
+      className="icon"
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={icons[name]} />
+    </svg>
+  );
+}
+
+function InvoiceArt() {
+  return (
+    <div className="art" aria-hidden="true">
+      <svg viewBox="0 0 360 400" fill="none">
+        <g stroke="#7adacf" opacity=".32">
+          <circle cx="180" cy="200" r="168" />
+          <circle cx="180" cy="200" r="140" strokeDasharray="4 7" />
+        </g>
+        <rect
+          x="91"
+          y="78"
+          width="180"
+          height="242"
+          rx="16"
+          fill="#52dbd0"
+          opacity=".34"
+          transform="rotate(-13 180 200)"
+        />
+        <rect
+          x="96"
+          y="80"
+          width="180"
+          height="242"
+          rx="16"
+          fill="#77c7ff"
+          opacity=".45"
+          transform="rotate(10 180 200)"
+        />
+        <rect x="90" y="76" width="180" height="244" rx="16" fill="#f4fbff" />
+        <path
+          d="M113 104h38l-7 10h-31zm0 16h26l-7 10h-19zm0 16h12l-12 13z"
+          fill="#096b73"
+        />
+        <path
+          d="M202 110h43m-27 15h27M115 170h130m-130 25h68m43 0h19m-130 22h50m61 0h19m-130 22h58m53 0h19m-130 24h130"
+          stroke="#bed3e2"
+          strokeWidth="7"
+          strokeLinecap="round"
+        />
+        <circle
+          cx="253"
+          cy="286"
+          r="40"
+          fill="#0c897a"
+          stroke="#e1fffa"
+          strokeWidth="5"
+        />
+        <path
+          d="M236 286l12 12 22-25"
+          stroke="white"
+          strokeWidth="7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+        <path
+          d={icons.spark}
+          transform="translate(265 42) scale(2)"
+          stroke="#95fff1"
+          strokeWidth="1.6"
+        />
+      </svg>
+    </div>
+  );
+}
+
 function Review({ row, role, run, reload, handle }) {
   const [urls, setUrls] = useState([]);
   const [bill, setBill] = useState(row.data.bill);
@@ -62,7 +160,7 @@ function Review({ row, role, run, reload, handle }) {
   }
   return (
     <section>
-      <h2>
+      <h2 data-status={row.status}>
         {row.supplier} / {row.status}
       </h2>
       <div className="split">
@@ -73,7 +171,9 @@ function Review({ row, role, run, reload, handle }) {
           ))}
         </div>
         <div>
-          <h3>Finance copilot</h3>
+          <h3>
+            <Icon name="spark" /> Finance copilot
+          </h3>
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -185,7 +285,7 @@ function Review({ row, role, run, reload, handle }) {
                 })
               }
             >
-              Approve invoice
+              <Icon name="Approved" /> Approve invoice
             </button>
           )}
         </div>
@@ -278,7 +378,7 @@ function App() {
   }, [workspace?.user]);
   const row = workspace?.invoices.find((x) => x.id === selected);
   return (
-    <main aria-busy={busy}>
+    <main className={workspace ? "workspace" : "portal"} aria-busy={busy}>
       <header>
         <strong>
           <svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true">
@@ -311,7 +411,7 @@ function App() {
                 })
               }
             >
-              Sign out
+              <Icon name="exit" /> Sign out
             </button>
           </>
         )}
@@ -324,6 +424,7 @@ function App() {
       )}
       {!workspace ? (
         <section className="login">
+          <InvoiceArt />
           <small>FINANCE PORTAL</small>
           <h1>Sign in</h1>
           <p>Access your company’s invoice workspace.</p>
@@ -365,7 +466,9 @@ function App() {
         <>
           <h1>Invoices</h1>
           <details className="mail">
-            <summary>Invoice email · {workspace.inbox}</summary>
+            <summary>
+              <Icon name="mail" /> Invoice email · {workspace.inbox}
+            </summary>
             <p>
               Send PDF, JPG or PNG attachments from{" "}
               {workspace.sender || "a registered supplier address"}. The sender
@@ -384,7 +487,8 @@ function App() {
           </details>
           <div className="metrics">
             {["Review", "Pending", "Approved", "Paid"].map((status) => (
-              <div key={status}>
+              <div key={status} data-status={status}>
+                <Icon name={status} />
                 <small>{status}</small>
                 <b>
                   {workspace.invoices.filter((r) => r.status === status).length}
@@ -392,9 +496,9 @@ function App() {
               </div>
             ))}
           </div>
-          <p>
-            Demo workspace · Use synthetic invoices only. Never include real
-            payment details.
+          <p className="notice">
+            <Icon name="shield" /> Demo workspace · Use synthetic invoices only.
+            Never include real payment details.
           </p>
           {["clerk", "supplier"].includes(workspace.role) && (
             <section>
@@ -424,13 +528,17 @@ function App() {
                   required
                   accept=".pdf,.png,.jpg,.jpeg"
                 />
-                <button disabled={busy}>Upload invoice</button>
+                <button disabled={busy}>
+                  <Icon name="upload" /> Upload invoice
+                </button>
               </form>
               <small>PDF, JPG or PNG · 5 MB maximum</small>
             </section>
           )}
           <section>
-            <h3>Finance copilot</h3>
+            <h3>
+              <Icon name="spark" /> Finance copilot
+            </h3>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -454,7 +562,9 @@ function App() {
           </section>
           {batch && (
             <section>
-              <h2>Simulated payment · {batch.day}</h2>
+              <h2>
+                <Icon name="Paid" /> Simulated payment · {batch.day}
+              </h2>
               {batch.items.map(([id, , name, dest, total]) => (
                 <p key={id}>
                   {name} · {dest} · ₹{total} · {id}
@@ -498,11 +608,15 @@ function App() {
           )}
           <section>
             <div className="bar">
-              <h2>Invoice register</h2>
-              <small role="status">
+              <h2>
+                <Icon name="register" /> Invoice register
+              </h2>
+              <small role="status" data-live={live}>
                 {live ? "Live updates" : "Connecting…"}
               </small>
-              <button onClick={() => run(reload)}>Refresh</button>
+              <button onClick={() => run(reload)}>
+                <Icon name="refresh" /> Refresh
+              </button>
             </div>
             <div className="columns">
               <span>Supplier</span>
@@ -517,6 +631,7 @@ function App() {
               .map((x) => (
                 <button
                   className="row"
+                  data-selected={selected === x.id}
                   key={x.id}
                   onClick={() => {
                     select(x.id);

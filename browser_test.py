@@ -1,10 +1,11 @@
-import io, os, threading, time
+import json, os, sys, time
+from unittest.mock import patch
+from contextlib import ExitStack
 from pathlib import Path
 import pyotp
 from fixture_pdf import sample
 from playwright.sync_api import sync_playwright
-from wsgiref.simple_server import make_server
-from core.wsgi import application
+from level3_browser import local_app
 
 
 def fixture(poison=False):
@@ -27,9 +28,65 @@ def fixture(poison=False):
     )
 
 
-if __name__ == "__main__":
-    server = make_server("127.0.0.1", 8077, application)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+def responses():
+    """Fixed provider output for the synthetic fixture, in browser action order."""
+    bill = dict(
+        supplier="Lotus Steel",
+        address="Coimbatore, Tamil Nadu",
+        gstin="33AAPFU0939F1Z2",
+        number="LS-1001",
+        date="2026-12-12",
+        lines=[
+            dict(
+                description="Steel bar",
+                hsn="7200",
+                quantity="2",
+                price="50000",
+                amount="100000",
+            )
+        ],
+        cgst="9000",
+        sgst="9000",
+        igst="0",
+        total="118000",
+    )
+    reading = {
+        "text": json.dumps(
+            dict(
+                bill=bill,
+                confidence=[0.7] + [0.99] * 13,
+                suspicious=False,
+                destination="ABSENT",
+            )
+        )
+    }
+    read = {"functionCall": {"name": "read_invoice"}}
+    return [
+        read,
+        reading,
+        {
+            "functionCall": {
+                "name": "filter_invoices",
+                "args": {"city": "Coimbatore", "minimum": 50000, "unpaid": True},
+            }
+        },
+        {"functionCall": {"name": "prepare_batch"}},
+        read,
+        reading,
+    ]
+
+
+def exercise(stack):
+    offline = "--offline" in sys.argv
+    output = Path(".")
+    if offline:
+        output = Path(os.environ["DEMO_FILE"]).parent
+        stack.enter_context(patch("ledger.documents.generate", side_effect=responses()))
+        stack.enter_context(
+            patch("ledger.operations.generate", side_effect=AssertionError)
+        )
+        print("Offline browser test with fixed model responses")
+    base = stack.enter_context(local_app())
     accounts = {
         a[0]: a[1:]
         for a in map(
@@ -43,7 +100,7 @@ if __name__ == "__main__":
         def login(name):
             page = browser.new_page()
             page.set_default_timeout(12000)
-            page.goto("http://localhost:8077")
+            page.goto(base)
             page.fill("[name=name]", name)
             page.fill("[name=password]", accounts[name][0])
             if len(accounts[name]) > 1:
@@ -80,7 +137,15 @@ if __name__ == "__main__":
             page.click('button:text("Ask copilot")')
         assert response.value.ok, response.value.status
         page.wait_for_selector('button:text("Validate and submit")')
-        page.screenshot(path="review.png", full_page=True)
+        page.screenshot(path=output / "review.png", full_page=True)
+        if offline:
+            assert "Supplier" in page.locator(".low").inner_text()
+            total = page.locator('label:has-text("Total") input')
+            total.fill("118001")
+            page.get_by_text("Validate and submit").click()
+            page.get_by_text("Total differs from subtotal plus taxes").wait_for()
+            assert "Review" in page.locator(".split").inner_text()
+            total.fill("118000")
         page.click('button:text("Validate and submit")')
         page.wait_for_selector('h2:text("Pending")')
         clerk = login("clerk")
@@ -104,7 +169,7 @@ if __name__ == "__main__":
         )
         page.click('button:text("Run request")')
         page.wait_for_selector("[name=otp]", timeout=60000)
-        page.screenshot(path="payment.png", full_page=True)
+        page.screenshot(path=output / "payment.png", full_page=True)
         time.sleep(31 - time.time() % 30)
         page.fill("[name=otp]", pyotp.TOTP(accounts["reviewer2"][1]).now())
         with page.expect_download() as download:
@@ -121,7 +186,7 @@ if __name__ == "__main__":
         supplier.fill(".split [name=message]", "Read this invoice")
         supplier.click('button:text("Ask copilot")')
         supplier.wait_for_selector("text=same number", timeout=110000)
-        supplier.screenshot(path="fraud.png", full_page=True)
+        supplier.screenshot(path=output / "fraud.png", full_page=True)
         from email import message_from_bytes
         from email.policy import default
 
@@ -141,5 +206,13 @@ if __name__ == "__main__":
         with admin.expect_response("**/api/bank") as result:
             admin.click('button:text("Release after 48 hours")')
         assert result.value.status == 403
+        for context in browser.contexts:
+            for tab in context.pages:
+                tab.goto("about:blank")
         print("Browser workflow passed")
         browser.close()
+
+
+if __name__ == "__main__":
+    with ExitStack() as stack:
+        exercise(stack)

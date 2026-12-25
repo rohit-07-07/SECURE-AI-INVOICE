@@ -4,6 +4,30 @@ Folio is a local hiring-task demo built with React, Django, PostgreSQL, ClamAV a
 
 **Use synthetic documents only.** Images and prompts go to Google. Never use private invoices, real bank details or card numbers. The application cannot guarantee automatic redaction of arbitrary uploaded content. See [security](SECURITY.md), [evaluation](EVALUATION.md), [traceability](REQUIREMENTS_CHECKLIST.md) and [video script](DEMO.md).
 
+## Run the provisioned Windows workspace
+
+From PowerShell in the project root, use the existing virtual environment, database and scanner. This command resumes the five local services. It skips occupied ports, so check the HTTP result and the tests below if another process might be using a port.
+
+```powershell
+.venv\Scripts\python resume_local.py
+(Invoke-WebRequest http://localhost:8000/ -UseBasicParsing).StatusCode
+```
+
+Expect 200. Open [Folio](http://localhost:8000/). After changing the frontend, rebuild with `npm.cmd run build` using the installed dependencies before starting the app. This setup assumes the ignored local data, credentials, Edge, ClamAV signatures and preview service configuration already exist. See the Docker section for a fresh checkout.
+
+### Offline demo with disposable accounts
+
+```powershell
+.venv\Scripts\python run_browser.py --offline
+.venv\Scripts\python run_browser.py --level3
+```
+
+Both commands launch headless Edge against an isolated ASGI server and drop their temporary PostgreSQL database on exit. Keep the local preview and scanner running. Generated credentials, captured mail and offline screenshots can remain under ignored `.services/folio_test_*` directories. Keep those folders private.
+
+The first run supplies fixed tool and vision responses only in the test process. It exercises quarantine, signed previews, an amber supplier field, rejection of an incorrect total, correction, PO-101 matching, list filtering, two approvals, a fresh authenticator code, simulated CSV export, duplicate detection and early release denial. Allow time for the next authenticator interval. Expect “Browser workflow passed”. The second run checks signed and altered mail, isolated live updates and ledger verification. Expect “Level 3 browser flow passed”.
+
+These commands do not evaluate Gemini. The normal web copilot and `run_browser.py` without flags use the hosted model. Use them only with permission and synthetic data.
+
 ## Level 3 quick check
 
 Open two browser profiles. Sign in as **supplier** in one and **admin** in the other. Look for **Live updates** in the register. Expand **Invoice email** to see the company address. The example supplier maps to supplier@supplier.invalid. The normal web upload, extraction, matching and approval screens remain available.
@@ -53,7 +77,7 @@ docker compose --env-file .env.compose logs scanner
 docker compose --env-file .env.compose stop
 ```
 
-### Try the workflow
+### Interactive workflow with authorized Gemini access
 
 1. Sign in as supplier. Upload [steel.pdf](examples/steel.pdf), select it and ask the invoice copilot “Read this invoice”. [quarantine.pdf](examples/quarantine.pdf) tests a hidden command. The existing Windows database already has an approved copy of the steel invoice, so reuploading it should produce duplicate evidence. Use an isolated browser run for a fresh demo.
 2. Inspect the preview and confidence highlights, enter a due date if desired and validate. Incorrect math blocks submission. Use clerk to match PO-101 to its receipt and invoice. The order fixtures are in demo.py. PO-102 illustrates semantic matching for M8 bolts.
@@ -107,15 +131,28 @@ python verify.py
 python security_checks.py
 python validate_compose.py
 python verify_https.py
-python run_browser.py
+python run_browser.py --offline
 python layout_test.py
 python run_browser.py --level3
+python -m pip check
+```
+
+The following commands require external access. The browser and evaluation commands can consume model quota.
+
+```sh
+python run_browser.py
 python evaluate.py 30
 npm audit
 python -m pip_audit --local
 ```
 
-The browser, layout and evaluation scripts require the provisioned local Windows services and Edge. run_browser.py uses the local cluster, a unique temporary database and generated accounts. It calls Gemini and removes that test database on exit. layout_test.py uses the first local supplier. evaluate.py resumes from diverse.csv and uses one live extraction per new case. Rename the CSV before a new measurement run. ZAP automation uses zap.yaml with the application on localhost. GitHub Actions configures the database suite and a passive baseline. Live model tests stay local to avoid exposing secrets to pull requests.
+The browser and layout scripts require the provisioned local Windows services and Edge. layout_test.py uses the first local supplier and refreshes the mobile screenshots. evaluate.py resumes from diverse.csv and uses one live extraction per new case. Preserve the existing CSV before starting a new measurement. GitHub Actions configures the database suite and a passive baseline. Live model tests stay local to avoid exposing secrets to pull requests.
+
+For the provisioned local ZAP installation, run this passive localhost plan with the app on port 8000. Check passive-results.json. This covers six requests without an authenticated session.
+
+```powershell
+.venv\Lib\site-packages\jdk4py\java-runtime\bin\java.exe -jar .services\zap\ZAP_2.17.1\zap-2.17.1.jar -cmd -silent -dir "$PWD\.services\zaplevel3" -autorun "$PWD\zap.yaml"
+```
 
 ## Deployment preparation
 
