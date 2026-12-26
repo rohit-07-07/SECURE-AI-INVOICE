@@ -4,15 +4,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 load_dotenv(".env.local")
-os.environ.update(
-    PGUSER="postgres",
-    PGPASSWORD=(
-        Path(".pgpw").read_text()
-        if Path(".pgpw").exists()
-        else os.environ["POSTGRES_PASSWORD"]
-    ),
-    DJANGO_SETTINGS_MODULE="core.settings",
-)
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "core.settings")
 import django
 
 django.setup()
