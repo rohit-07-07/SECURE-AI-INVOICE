@@ -13,4 +13,4 @@ COPY ledger ledger
 COPY fixture_pdf.py security_checks.py manage.py bootstrap.py demo.py media_server.py verify.py ./
 RUN mkdir .services && chown folio .services
 USER folio
-CMD ["uvicorn","core.asgi:application","--host","0.0.0.0","--port","8000","--workers","2","--ws","websockets-sansio","--ws-max-size","1024","--lifespan","off","--no-server-header","--no-access-log","--no-proxy-headers"]
+CMD ["sh", "-c", "uvicorn core.asgi:application --host 0.0.0.0 --port ${PORT:-8000} --workers 2 --ws websockets-sansio --ws-max-size 1024 --lifespan off --no-server-header --no-access-log"]
